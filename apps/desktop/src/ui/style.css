@@ -790,14 +790,22 @@ h1, h2, h3 { margin: 0; }
 .invite-code {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 16px;
-  height: 56px;
+  min-height: 56px;
+  padding: 8px 12px;
   border: 1px dashed var(--border-strong);
   border-radius: 12px;
   background: var(--bg-3);
 }
-.invite-code .code { min-width: 0; font-family: "Cascadia Mono", Consolas, monospace; font-size: 1rem; font-weight: 700; overflow-wrap: anywhere; }
+.invite-code .code { min-width: 0; font-family: "Cascadia Mono", Consolas, monospace; font-size: 0.85rem; font-weight: 700; overflow-wrap: anywhere; }
+.invite-code .button { flex-shrink: 0; }
+.dialog.invite-dialog { width: 500px; }
+.dialog.invite-dialog > * { flex-shrink: 0; }
+.invite-list { display: flex; flex-direction: column; gap: 6px; }
+.invite-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 10px; background: var(--bg-2); }
+.invite-info { display: flex; flex-direction: column; min-width: 0; }
+.invite-info .code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 0.85rem; }
 
 .share-options { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: 12px; background: var(--bg-2); }
 .share-option { display: flex; flex-direction: column; }

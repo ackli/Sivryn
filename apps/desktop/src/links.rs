@@ -1,5 +1,5 @@
-//! `sivryn://` links: invite pages on an instance (`https://host/CODE`) open
-//! `sivryn://join/{host}/{code}`, which starts Sivryn (or reaches the running
+//! `sivryn://` links: invite pages on an instance (`https://host/CODE#PASSWORD`) open
+//! `sivryn://join/{host}/{code}/{password}`, which starts Sivryn (or reaches the running
 //! one through `tray::already_running`) with the invite.
 //!
 //! Like the autostart entry, only installed copies register the scheme under
@@ -8,17 +8,27 @@
 use std::sync::Mutex;
 
 /// An invite to join (or sign up with) on an instance.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Invite {
     /// Base URL, e.g. `https://chat.example.com`.
     pub instance: String,
     pub code: String,
+    /// `None` when it is sent separately from the link.
+    pub password: Option<String>,
 }
 
 impl Invite {
     /// Whether this invite belongs to the instance at `base_url`.
     pub fn is_for(&self, base_url: &str) -> bool {
         host_of(&self.instance) == host_of(base_url)
+    }
+
+    /// The link to share. Browsers don't send the part after `#` to servers, so
+    /// the password stays out of their logs.
+    pub fn url(&self) -> String {
+        let password = self.password.as_ref().map(|p| format!("#{p}")).unwrap_or_default();
+        format!("{}/{}{password}", self.instance.trim_end_matches('/'), self.code)
     }
 }
 
@@ -27,7 +37,11 @@ fn host_of(url: &str) -> String {
     rest.split('/').next().unwrap_or("").to_ascii_lowercase()
 }
 
-/// `sivryn://join/{host}/{code}` as an invite.
+fn password_ok(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// `sivryn://join/{host}/{code}` or `…/{code}/{password}` as an invite.
 pub fn parse(link: &str) -> Option<Invite> {
     let rest = link.trim().strip_prefix("sivryn://")?;
     let mut parts = rest.trim_end_matches('/').split('/');
@@ -35,7 +49,8 @@ pub fn parse(link: &str) -> Option<Invite> {
         return None;
     }
     let (host, code) = (parts.next()?, parts.next()?);
-    if parts.next().is_some() {
+    let password = parts.next().map(str::to_owned);
+    if parts.next().is_some() || password.as_deref().is_some_and(|p| !password_ok(p)) {
         return None;
     }
     let host_ok = !host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b));
@@ -46,26 +61,40 @@ pub fn parse(link: &str) -> Option<Invite> {
     // Local test instances run without TLS.
     let local = sivryn_client_core::is_secure_url(&format!("http://{host}"));
     let scheme = if local { "http" } else { "https" };
-    Some(Invite { instance: format!("{scheme}://{host}"), code: code.to_owned() })
+    Some(Invite { instance: format!("{scheme}://{host}"), code: code.to_owned(), password })
 }
 
-/// The code in what someone pasted: an invite link (`https://host/CODE`,
-/// `…/invite/CODE`) or the code itself.
-pub fn code_from(text: &str) -> &str {
-    let text = text.trim().trim_end_matches('/');
-    if text.contains("://") { text.rsplit('/').next().unwrap_or(text) } else { text }
+/// What someone pasted into an invite field.
+#[derive(PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
+pub enum Pasted {
+    /// A whole link (`https://host/CODE#PASSWORD`, `…/invite/CODE`, `sivryn://…`).
+    Link(Invite),
+    /// Only a code, for the instance at hand.
+    Code(String),
 }
 
-/// The invite a pasted web link leads to.
-pub fn parse_web(text: &str) -> Option<Invite> {
-    let (scheme, rest) = text.trim().split_once("://")?;
-    let host = rest.split('/').next().filter(|h| !h.is_empty() && matches!(scheme, "http" | "https"))?;
-    Some(Invite { instance: format!("{scheme}://{host}"), code: code_from(text).to_owned() })
+pub fn pasted(text: &str) -> Pasted {
+    let text = text.trim();
+    if let Some(invite) = parse(text) {
+        return Pasted::Link(invite);
+    }
+    let (link, password) = text.split_once('#').unwrap_or((text, ""));
+    let link = link.trim_end_matches('/');
+    let web = link.split_once("://").filter(|(scheme, _)| matches!(*scheme, "http" | "https"));
+    match web.and_then(|(scheme, rest)| Some((scheme, rest.split_once('/')?))) {
+        Some((scheme, (host, path))) if !host.is_empty() => Pasted::Link(Invite {
+            instance: format!("{scheme}://{host}"),
+            code: path.rsplit('/').next().unwrap_or(path).to_owned(),
+            password: Some(password.to_owned()).filter(|p| password_ok(p)),
+        }),
+        _ => Pasted::Code(link.to_owned()),
+    }
 }
 
-/// The link to share for `code` on the instance at `base_url`.
-pub fn invite_url(base_url: &str, code: &str) -> String {
-    format!("{}/{code}", base_url.trim_end_matches('/'))
+/// `args` for the log, without the passwords of invite links.
+pub fn redacted(args: impl Iterator<Item = String>) -> Vec<String> {
+    args.map(|a| if a.starts_with("sivryn:") { "sivryn:…".to_owned() } else { a }).collect()
 }
 
 /// The `sivryn://` link this process was started with, if any.
@@ -173,20 +202,37 @@ mod tests {
         assert_eq!(parse("sivryn://join/localhost:8080/ab-c_d/").unwrap().instance, "http://localhost:8080");
         // Only this computer goes without TLS, not names that look like it.
         assert_eq!(parse("sivryn://join/localhost.evil.com/ab").unwrap().instance, "https://localhost.evil.com");
-        let pasted = parse_web(" https://chat.sivryn.com/DSvyu9HY4Y ").unwrap();
-        assert_eq!((pasted.instance.as_str(), pasted.code.as_str()), ("https://chat.sivryn.com", "DSvyu9HY4Y"));
-        assert!(parse_web("DSvyu9HY4Y").is_none());
         assert!(parse("sivryn://join/chat.sivryn.com").is_none());
-        assert!(parse("sivryn://join/chat.sivryn.com/a/b").is_none());
+        assert_eq!(parse("sivryn://join/chat.sivryn.com/a").unwrap().password, None);
+        assert_eq!(parse("sivryn://join/chat.sivryn.com/a/b-C2").unwrap().password.as_deref(), Some("b-C2"));
+        assert!(parse("sivryn://join/chat.sivryn.com/a/b?").is_none());
+        assert!(parse("sivryn://join/chat.sivryn.com/a/b/c").is_none());
         assert!(parse("sivryn://join/evil\".com/x").is_none());
         assert!(parse("https://chat.sivryn.com/x").is_none());
     }
 
     #[test]
-    fn finds_codes_in_pasted_links() {
-        assert_eq!(code_from(" https://chat.sivryn.com/DSvyu9HY4Y "), "DSvyu9HY4Y");
-        assert_eq!(code_from("https://chat.sivryn.com/invite/DSvyu9HY4Y/"), "DSvyu9HY4Y");
-        assert_eq!(code_from("DSvyu9HY4Y"), "DSvyu9HY4Y");
+    fn reads_pasted_invites() {
+        let link = |instance: &str, code: &str, password: Option<&str>| {
+            Pasted::Link(Invite { instance: instance.into(), code: code.into(), password: password.map(str::to_owned) })
+        };
+        let full = link("https://chat.sivryn.com", "DSvyu9HY4Y", Some("h7Kqz-Wm3xT"));
+        assert_eq!(pasted(" https://chat.sivryn.com/DSvyu9HY4Y#h7Kqz-Wm3xT\n"), full);
+        assert_eq!(pasted("https://chat.sivryn.com/invite/DSvyu9HY4Y/#h7Kqz-Wm3xT"), full);
+        assert_eq!(pasted("sivryn://join/chat.sivryn.com/DSvyu9HY4Y/h7Kqz-Wm3xT"), full);
+        assert_eq!(pasted("https://chat.sivryn.com/ab"), link("https://chat.sivryn.com", "ab", None));
+        assert_eq!(pasted("https://chat.sivryn.com/ab#"), link("https://chat.sivryn.com", "ab", None));
+        assert_eq!(pasted(" DSvyu9HY4Y "), Pasted::Code("DSvyu9HY4Y".into()));
+        assert_eq!(pasted(""), Pasted::Code(String::new()));
+        // What is shared can be pasted again.
+        let Pasted::Link(invite) = &full else { unreachable!() };
+        assert_eq!(pasted(&invite.url()), full);
+    }
+
+    #[test]
+    fn passwords_stay_out_of_the_log() {
+        let args = ["--autostart", "sivryn://join/chat.sivryn.com/a/secret"].map(String::from);
+        assert_eq!(redacted(args.into_iter()), ["--autostart", "sivryn:…"]);
     }
 
     #[test]

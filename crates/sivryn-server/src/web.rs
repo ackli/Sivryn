@@ -2,7 +2,8 @@
 //! invite links (`/{code}`, `/invite/{code}`) that open the client at the invite.
 //!
 //! The client registers the `sivryn://` scheme; `sivryn://join/{host}/{code}` makes it join (or
-//! sign up with) the invite on `https://{host}`.
+//! sign up with) the invite on `https://{host}`. The invite's password is after the link's `#`:
+//! only the page's script sees it and passes it on as `sivryn://join/{host}/{code}/{password}`.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -61,7 +62,7 @@ pub async fn invite(State(state): State<AppState>, Path(code): Path<String>, hea
     let (title, details) = invite_text(lang, &preview);
     let open = match &deep_link {
         Some(link) => format!(
-            "<a class=\"button primary\" href=\"{link}\">{}</a>",
+            "<a id=\"open\" class=\"button primary\" href=\"{link}\">{}</a>",
             lang.pick("In Sivryn öffnen", "Open in Sivryn"),
             link = escape(link),
         ),
@@ -71,7 +72,7 @@ pub async fn invite(State(state): State<AppState>, Path(code): Path<String>, hea
         "<p class=\"muted\">{invited}</p><h1>{title}</h1><p class=\"muted\">{details}</p>\
          <div class=\"actions\">{open}</div>\
          <p class=\"code\">{code_label} <span>{code}</span></p>\
-         <p class=\"muted small\">{password_hint}</p>\
+         <p id=\"password\" class=\"muted small\">{password_hint}</p>\
          <hr><p class=\"muted small\">{missing}</p>{download}",
         invited = lang.pick("Du wurdest eingeladen zu", "You've been invited to"),
         title = escape(&title),
@@ -79,8 +80,8 @@ pub async fn invite(State(state): State<AppState>, Path(code): Path<String>, hea
         code_label = lang.pick("Einladungscode:", "Invite code:"),
         code = escape(&code),
         password_hint = lang.pick(
-            "Du brauchst auch das Einladungspasswort. Frag die Person danach, die dich eingeladen hat.",
-            "You also need the invite password. Ask the person who invited you for it.",
+            "Dieser Link enthält kein Passwort. Frag die Person danach, die dich eingeladen hat.",
+            "This link has no password in it. Ask the person who invited you for it.",
         ),
         missing = lang.pick("Noch kein Sivryn?", "Don't have Sivryn yet?"),
         download = download_block(lang, download.as_ref(), false),
@@ -158,11 +159,23 @@ impl Lang {
     }
 }
 
+/// Only a well-formed password is passed on: the rest of the page's address is
+/// up to whoever made the link.
+const OPEN_SCRIPT: &str = r#"<script>
+(function () {
+  var link = LINK, password = location.hash.slice(1);
+  if (/^[A-Za-z0-9-]{1,64}$/.test(password)) {
+    link += "/" + password;
+    document.getElementById("open").href = link;
+    document.getElementById("password").remove();
+  }
+  location.href = link;
+})();
+</script>"#;
+
 fn page(lang: Lang, title: &str, body: &str, deep_link: Option<&str>) -> String {
     // Opening the client right away; browsers ask once whether to allow it.
-    let open = deep_link
-        .map(|link| format!("<script>window.location.href = {};</script>", js_string(link)))
-        .unwrap_or_default();
+    let open = deep_link.map(|link| OPEN_SCRIPT.replace("LINK", &js_string(link))).unwrap_or_default();
     format!(
         r#"<!doctype html>
 <html lang="{lang}">

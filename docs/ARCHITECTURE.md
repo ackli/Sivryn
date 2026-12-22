@@ -180,14 +180,16 @@ everyone else; busy users get no desktop notifications.
 The server answers `/` with a page about the instance and a download of the newest desktop
 installer (the newest GitHub release, pre-releases included, cached for ten minutes), and
 `/{code}` or `/invite/{code}` with the invite: server name, member count, and a button to open
-`sivryn://join/{host}/{code}`, which the page also tries right away. `GET /api/v1/invites/{code}`
+`sivryn://join/{host}/{code}/{password}`, which the page also tries right away. The password comes
+after the `#` of the shared link (`https://host/CODE#PASSWORD`), so only the page's script sees it,
+not the server; without one in the link, the client asks for it. `GET /api/v1/invites/{code}`
 gives the same preview without signing in.
 
 Installed clients register the `sivryn` scheme under `HKCU\Software\Classes` on every start
 (the uninstaller removes it). Started with a link while Sivryn already runs, the new process
 hands the link to the running one (`WM_COPYDATA` to its notification area window) and ends.
-Signed in to the link's instance, the client joins at once; signed out, the login screen is
-filled in with the instance and the code; signed in elsewhere, it offers to sign out and go
+Signed in to the link's instance, the client opens the join dialog with the link filled in; signed
+out, the login screen is filled in with the instance and the link; signed in elsewhere, it offers to sign out and go
 there.
 
 ## Roles and channel permissions

@@ -554,17 +554,18 @@ pub async fn remove_member(
     if user_id != auth.id {
         require_outranks(&state, guild_id, auth.id, user_id).await?;
     }
-    let removed = sqlx::query("DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2")
-        .bind(guild_id.0)
-        .bind(user_id.0)
-        .execute(&state.db)
-        .await?;
+    let removed = sqlx::query(REMOVE_MEMBER).bind(guild_id.0).bind(user_id.0).execute(&state.db).await?;
     if removed.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
     after_member_removed(&state, guild_id, user_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// Takes the invites a member made along: someone kicked must not get back in,
+/// or let others in, with one of them.
+const REMOVE_MEMBER: &str = "WITH invites AS (DELETE FROM invites WHERE guild_id = $1 AND created_by = $2)
+     DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2";
 
 /// Members can only kick or ban members whose highest role is below their own.
 async fn require_outranks(state: &AppState, guild_id: GuildId, actor: UserId, target: UserId) -> ApiResult<()> {
@@ -630,11 +631,7 @@ pub async fn ban(
     .bind(reason)
     .execute(&mut *tx)
     .await?;
-    let removed = sqlx::query("DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2")
-        .bind(guild_id.0)
-        .bind(user_id.0)
-        .execute(&mut *tx)
-        .await?;
+    let removed = sqlx::query(REMOVE_MEMBER).bind(guild_id.0).bind(user_id.0).execute(&mut *tx).await?;
     tx.commit().await?;
     if removed.rows_affected() > 0 {
         after_member_removed(&state, guild_id, user_id).await;

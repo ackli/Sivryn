@@ -3,6 +3,7 @@ use dioxus_native::prelude::*;
 use super::AppState;
 use super::icons::{Icon, Logo, Svg};
 use crate::i18n::t;
+use crate::links::Pasted;
 use crate::session::Session;
 
 #[component]
@@ -14,19 +15,20 @@ pub fn Login() -> Element {
     let mut instance = use_signal(|| remembered.last_instance.clone().unwrap_or_else(|| "https://".to_string()));
     let mut username = use_signal(|| remembered.last_username.clone().unwrap_or_default());
     let password = use_signal(String::new);
-    let mut invite_code = use_signal(String::new);
+    // The link (or only the code) of an invite.
+    let mut invite_text = use_signal(String::new);
     let mut invite_password = use_signal(String::new);
     let mut register = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
 
-    // An invite link fills in its instance and code. Signing up is the likely
+    // An invite link fills in its instance and itself. Signing up is the likely
     // next step, unless this is the instance signed in to last.
     use_effect(move || {
         let Some(pending) = state.invite.read().clone() else { return };
         let known = state.settings.peek().last_instance.as_deref().is_some_and(|i| pending.invite.is_for(i));
         instance.set(pending.invite.instance.clone());
-        invite_code.set(pending.invite.code.clone());
+        invite_text.set(pending.invite.url());
         if !known {
             register.set(true);
         }
@@ -43,10 +45,14 @@ pub fn Login() -> Element {
         spawn(async move {
             // Clone out of the signals: their read guards must not live across `.await`.
             let (instance, username, password) = (instance.cloned(), username.cloned(), password.cloned());
-            let code = invite_code.cloned();
-            let code = Some(crate::links::code_from(&code)).filter(|c| !c.is_empty());
-            let secret = invite_password.cloned();
-            let used = code.map(|c| (c, secret.trim()));
+            let typed = invite_password.cloned().trim().to_owned();
+            let (code, secret) = match crate::links::pasted(&invite_text.cloned()) {
+                // Only the invite's own instance gets to see its password.
+                Pasted::Link(invite) if !invite.is_for(instance.trim()) => (String::new(), String::new()),
+                Pasted::Link(invite) => (invite.code, invite.password.unwrap_or(typed)),
+                Pasted::Code(code) => (code, typed),
+            };
+            let used = Some((code.as_str(), secret.as_str())).filter(|(code, _)| !code.is_empty());
             let registering = *register.peek();
             let result = Session::login(instance.trim(), username.trim(), &password, registering, used).await;
             busy.set(false);
@@ -54,10 +60,10 @@ pub fn Login() -> Element {
                 Ok(session) => {
                     // Signing up with the link's code may have used it up.
                     let mut invite = state.invite;
-                    let same =
-                        invite.peek().as_ref().is_some_and(|p| registering && Some(p.invite.code.as_str()) == code);
+                    let same = invite.peek().as_ref().is_some_and(|p| registering && p.invite.code == code);
                     if same && let Some(p) = invite.write().as_mut() {
-                        p.password = Some(secret.trim().to_owned());
+                        p.signed_up = true;
+                        p.invite.password = Some(secret);
                     }
                     state.signed_in(session)
                 }
@@ -105,11 +111,18 @@ pub fn Login() -> Element {
                         label { class: "field-label", {t("login.invite")} }
                         input {
                             class: "input",
-                            value: "{invite_code}",
+                            value: "{invite_text}",
                             placeholder: t("login.invite_hint"),
-                            oninput: move |e| invite_code.set(e.value()),
+                            oninput: move |e| {
+                                // A pasted link also says which instance it is for.
+                                if let Pasted::Link(invite) = crate::links::pasted(&e.value()) {
+                                    instance.set(invite.instance);
+                                }
+                                invite_text.set(e.value());
+                            },
                         }
                     }
+                    if super::invites::needs_password(&invite_text.read()) {
                     div { class: "field",
                         label { class: "field-label", {t("invite.password")} }
                         input {
@@ -123,6 +136,7 @@ pub fn Login() -> Element {
                                 }
                             },
                         }
+                    }
                     }
                 }
                 if let Some(err) = error.read().as_ref() {

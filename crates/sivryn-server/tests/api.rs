@@ -644,6 +644,51 @@ async fn invites_need_their_password_and_run_out() {
 }
 
 #[tokio::test]
+async fn invites_can_be_cancelled_and_end_with_their_maker() {
+    let Some(app) = TestApp::spawn(RegistrationMode::Open).await else { return };
+    let alice = app.register("alice").await;
+    let bob = app.register("bob").await;
+    let carol = app.register("carol").await;
+    let guild = create_guild(&app, &alice, "Lobby").await.guild.id;
+    let invites = format!("/guilds/{guild}/invites");
+    let codes = |json: &Value| -> Vec<String> {
+        json.as_array().unwrap().iter().map(|i| i["code"].as_str().unwrap().to_owned()).collect()
+    };
+    let path = |i: &Value| format!("/invites/{}", i["code"].as_str().unwrap());
+    let password = |i: &Value| json!({ "password": i["password"] });
+
+    // Bob joins with Alice's invite and makes his own.
+    let first: Value = app.post_ok(&invites, &alice.token, json!({ "max_uses": 2 })).await;
+    assert_eq!(app.post(&path(&first), &bob.token, password(&first)).await.0, StatusCode::OK);
+    let second: Value = app.post_ok(&invites, &bob.token, json!(null)).await;
+    let (code_1, code_2) = (first["code"].as_str().unwrap(), second["code"].as_str().unwrap());
+
+    // The owner sees all of them, a member only their own, others nothing.
+    let (_, all) = app.get(&invites, &alice.token).await;
+    assert_eq!(codes(&all), [code_2, code_1]);
+    assert_eq!((&all[1]["uses"], &all[1]["max_uses"]), (&json!(1), &json!(2)));
+    assert!(!all.to_string().contains(first["password"].as_str().unwrap()));
+    assert_eq!(codes(&app.get(&invites, &bob.token).await.1), [code_2]);
+    assert_eq!(app.get(&invites, &carol.token).await.0, StatusCode::NOT_FOUND);
+
+    // Cancelling: not someone else's, and it takes effect at once.
+    let cancel = format!("{invites}/{code_1}");
+    assert_eq!(app.delete(&cancel, &bob.token).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(app.delete(&cancel, &carol.token).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(app.delete(&cancel, &alice.token).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(app.delete(&cancel, &alice.token).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(app.post(&path(&first), &carol.token, password(&first)).await.0, StatusCode::FORBIDDEN);
+
+    // Someone kicked can't come back (or let others in) with their own invite.
+    let kick = format!("/guilds/{guild}/members/{}", bob.user.id);
+    assert_eq!(app.delete(&kick, &alice.token).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(app.post(&path(&second), &bob.token, password(&second)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(app.get(&invites, &alice.token).await.1, json!([]));
+
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn guessing_is_slowed_down() {
     let Some(app) = TestApp::spawn(RegistrationMode::Open).await else { return };
     let alice = app.register("alice").await;

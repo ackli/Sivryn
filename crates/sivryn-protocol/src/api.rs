@@ -54,7 +54,7 @@ pub struct RegisterRequest {
     pub password: String,
     #[serde(default)]
     pub invite_code: Option<String>,
-    /// Goes with `invite_code`; the inviter sends it separately from the link.
+    /// Goes with `invite_code`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invite_password: Option<String>,
 }
@@ -71,12 +71,24 @@ pub struct CreateInviteRequest {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InviteCreated {
-    /// The public part, shared as a link.
+    /// Says which invite it is: the path of the link (`https://host/CODE`).
     pub code: String,
-    /// The secret part. Only shown now: the server keeps just a hash.
+    /// The secret part, normally after the link's `#`, which browsers don't send
+    /// to servers. Only shown now: the server keeps just a hash.
     pub password: String,
     pub expires_at: DateTime<Utc>,
     pub max_uses: u32,
+}
+
+/// `GET /api/v1/guilds/{id}/invites`: invites that still work. Their passwords
+/// can't be shown again. `DELETE /api/v1/guilds/{id}/invites/{code}` cancels one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InviteSummary {
+    pub code: String,
+    pub created_by: UserId,
+    pub uses: u32,
+    pub max_uses: u32,
+    pub expires_at: DateTime<Utc>,
 }
 
 /// `POST /api/v1/invites/{code}`

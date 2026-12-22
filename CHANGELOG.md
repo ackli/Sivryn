@@ -7,8 +7,12 @@ the notes of its GitHub release and of its update.
 
 ### Invites
 
-- An invite is now a link plus a generated password, sent separately. The link alone lets
-  nobody in. Invites run out after 7 days or 10 uses. **Invites from before stop working.**
+- Choose how long an invite works (1 hour to 30 days) and for how many people (1 to 100).
+- See the active invites and cancel them. The invites of someone who is kicked, banned or
+  leaves end too.
+- Invite links now contain a generated password after the `#`, which stays out of server logs.
+  It can also be sent separately. **Invites from before stop working.**
+- Opening an invite link asks before joining.
 - Failed sign-ins and invite attempts are limited per address.
 
 ### Calls

@@ -12,6 +12,7 @@ use super::icons::{Icon, Logo, Svg};
 use super::widgets::{Avatar, IconButton, StatusDot};
 use super::{AppState, Connection, Modal, SettingsPage, call, channels, chat_view, home, menu, profile, settings_view};
 use crate::i18n::t;
+use crate::links::Pasted;
 
 #[component]
 pub fn Shell() -> Element {
@@ -390,7 +391,10 @@ fn ModalView() -> Element {
     // One component per dialog, so each gets its own hooks and state.
     match *state.modal.read() {
         Some(Modal::PickScreen) => rsx! { call::ScreenPicker {} },
-        Some(Modal::Invite) => rsx! { InviteDialog {} },
+        Some(Modal::Invite) => match *state.guild.read() {
+            Some(guild) => rsx! { super::invites::InviteDialog { guild } },
+            None => rsx! {},
+        },
         Some(Modal::GuildSettings(guild)) => rsx! { GuildSettings { guild } },
         Some(Modal::NewDm) => rsx! { home::PickPeople { channel: None } },
         Some(Modal::AddToDm(channel)) => rsx! { home::PickPeople { channel: Some(channel) } },
@@ -475,77 +479,6 @@ fn ConfirmModeration(guild: GuildId, user: UserId, ban: bool) -> Element {
     }
 }
 
-#[component]
-fn InviteDialog() -> Element {
-    let mut state = use_context::<AppState>();
-    // The link, the password and what else to know about the invite.
-    let mut invite = use_signal(|| None::<(String, String, String)>);
-    let error = use_signal(|| None::<String>);
-    // Create the invite as soon as the dialog opens.
-    use_hook(move || {
-        let (Some(s), Some(guild)) = (state.session.cloned(), *state.guild.peek()) else { return };
-        spawn(async move {
-            match s.api.create_invite(guild).await {
-                Ok(i) => {
-                    let until = i.expires_at.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M");
-                    let limits = format!("{} {until} · {} {}", t("invite.valid_until"), t("invite.uses"), i.max_uses);
-                    invite.set(Some((crate::links::invite_url(s.api.base_url(), &i.code), i.password, limits)));
-                }
-                Err(e) => super::widgets::set_if_alive(error, Some(e.to_string())),
-            }
-        });
-    });
-    rsx! {
-        div { class: "overlay", onclick: move |_| state.modal.set(None),
-            div { class: "dialog", onclick: move |e| e.stop_propagation(),
-                div { class: "dialog-header",
-                    h2 { {t("invite.title")} }
-                    IconButton { icon: Icon::X, size: 18, onclick: move |_| state.modal.set(None) }
-                }
-                p { class: "muted", {t("invite.hint")} }
-                match invite.read().clone() {
-                    Some((link, password, limits)) => rsx! {
-                        CopyField { label: t("invite.link"), value: link }
-                        CopyField { label: t("invite.password"), value: password }
-                        p { class: "muted small", {t("invite.password_hint")} }
-                        p { class: "muted small", "{limits}" }
-                    },
-                    None if error.read().is_none() => rsx! { div { class: "invite-code", span { class: "muted", {t("common.wait")} } } },
-                    None => rsx! {},
-                }
-                if let Some(err) = error.read().as_ref() {
-                    div { class: "form-error", "{err}" }
-                }
-                div { class: "dialog-actions",
-                    button { class: "button primary", onclick: move |_| state.modal.set(None), {t("common.done")} }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn CopyField(label: &'static str, value: String) -> Element {
-    let state = use_context::<AppState>();
-    rsx! {
-        div { class: "field",
-            label { class: "field-label", "{label}" }
-            div { class: "invite-code",
-                span { class: "code", "{value}" }
-                button {
-                    class: "button",
-                    onclick: move |_| {
-                        super::menu::copy_to_clipboard(&value);
-                        state.toast(t("toast.copied"), false);
-                    },
-                    Svg { icon: Icon::Copy, size: 16 }
-                    {t("invite.copy")}
-                }
-            }
-        }
-    }
-}
-
 /// Shows a server just created or joined, at its first text channel.
 pub fn open_joined_guild(mut state: AppState, g: GuildWithChannels) {
     let id = g.guild.id;
@@ -561,10 +494,10 @@ pub fn open_joined_guild(mut state: AppState, g: GuildWithChannels) {
 fn GuildDialog(modal: Modal) -> Element {
     let mut state = use_context::<AppState>();
     let joining = modal == Modal::JoinGuild;
-    // Opened by an invite link: only the password is missing.
+    // Opened by an invite link: filled in, but joining takes a click.
     let mut text = use_signal(move || {
         let mut pending = state.invite;
-        let link = pending.peek().as_ref().map(|p| crate::links::invite_url(&p.invite.instance, &p.invite.code));
+        let link = pending.peek().as_ref().map(|p| p.invite.url());
         if joining && link.is_some() {
             pending.set(None);
         }
@@ -587,17 +520,19 @@ fn GuildDialog(modal: Modal) -> Element {
         if value.is_empty() || *busy.read() {
             return;
         }
-        let secret = password.read().trim().to_owned();
-        if joining {
+        let typed = password.read().trim().to_owned();
+        let (code, secret) = match crate::links::pasted(&value) {
             // Another instance must not get to see this one's password.
-            if let Some(invite) = crate::links::parse_web(&value).filter(|i| !i.is_for(s.api.base_url())) {
-                state.invite.set(Some(super::invites::PendingInvite { invite, password: None }));
+            Pasted::Link(invite) if joining && !invite.is_for(s.api.base_url()) => {
+                state.invite.set(Some(super::invites::PendingInvite { invite, signed_up: false }));
                 state.modal.set(Some(Modal::ForeignInvite));
                 return;
             }
-            if secret.is_empty() {
-                return;
-            }
+            Pasted::Link(invite) => (invite.code, invite.password.unwrap_or(typed)),
+            Pasted::Code(code) => (code, typed),
+        };
+        if joining && secret.is_empty() {
+            return error.set(Some(t("invite.password_missing").into()));
         }
         busy.set(true);
         error.set(None);
@@ -606,7 +541,7 @@ fn GuildDialog(modal: Modal) -> Element {
                 Modal::CreateGuild => {
                     s.api.create_guild(&value, t("channels.default_text"), t("channels.default_voice")).await
                 }
-                _ => s.api.accept_invite(crate::links::code_from(&value), &secret).await,
+                _ => s.api.accept_invite(&code, &secret).await,
             };
             super::widgets::set_if_alive(busy, false);
             match result {
@@ -641,7 +576,7 @@ fn GuildDialog(modal: Modal) -> Element {
                         }
                     },
                 }
-                if joining {
+                if joining && super::invites::needs_password(&text.read()) {
                     input {
                         class: "input",
                         value: "{password}",

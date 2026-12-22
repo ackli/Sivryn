@@ -1,13 +1,16 @@
-//! Invites: a shareable code (in the link) plus a generated password that is
-//! sent separately. Joining or registering needs both.
+//! Invites: a code that says which invite it is, and a generated password that
+//! lets someone in. Both are in the link, `https://host/CODE#PASSWORD`; the part
+//! after `#` never reaches the server until the client joins with it.
 
 use axum::Json;
 use axum::extract::{Path, State};
-use chrono::{Duration, Utc};
+use axum::http::StatusCode;
+use chrono::{DateTime, Duration, Utc};
 use rand::RngExt;
 use sha2::{Digest, Sha256};
 use sivryn_protocol::api::{
     AcceptInviteRequest, CreateInviteRequest, GuildWithChannels, InviteCreated, InviteGuild, InvitePreview,
+    InviteSummary,
 };
 use sivryn_protocol::gateway::{Audience, Event};
 use sivryn_protocol::permissions::Permissions;
@@ -95,6 +98,57 @@ pub async fn create_for_guild(
 ) -> ApiResult<Json<InviteCreated>> {
     db::require(&state.db, guild_id, auth.id, Permissions::CREATE_INVITE).await?;
     create(&state, Some(guild_id), auth.id, req.unwrap_or_default(), DEFAULT_GUILD_USES).await
+}
+
+/// Whose invites `user` may see and cancel: everyone's (`None`) when managing
+/// the guild, otherwise their own.
+async fn manageable(state: &AppState, guild: GuildId, user: UserId) -> ApiResult<Option<Uuid>> {
+    let permissions = db::guild_permissions(&state.db, guild, user).await?.ok_or(ApiError::NotFound)?;
+    Ok((!permissions.allows(Permissions::MANAGE_GUILD)).then_some(user.0))
+}
+
+/// The guild's invites that still work, newest first.
+pub async fn list(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(guild_id): Path<GuildId>,
+) -> ApiResult<Json<Vec<InviteSummary>>> {
+    let only = manageable(&state, guild_id, auth.id).await?;
+    let rows: Vec<(String, Uuid, i32, i32, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT code, created_by, uses, max_uses, expires_at FROM invites
+         WHERE guild_id = $1 AND ($2::uuid IS NULL OR created_by = $2)
+           AND secret_hash IS NOT NULL AND uses < max_uses AND expires_at > now()
+         ORDER BY created_at DESC",
+    )
+    .bind(guild_id.0)
+    .bind(only)
+    .fetch_all(&state.db)
+    .await?;
+    let invites = rows.into_iter().map(|(code, by, uses, max_uses, expires_at)| InviteSummary {
+        code,
+        created_by: UserId(by),
+        uses: uses as u32,
+        max_uses: max_uses as u32,
+        expires_at,
+    });
+    Ok(Json(invites.collect()))
+}
+
+/// Cancels an invite: from now on it lets nobody in.
+pub async fn cancel(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((guild_id, code)): Path<(GuildId, String)>,
+) -> ApiResult<StatusCode> {
+    let only = manageable(&state, guild_id, auth.id).await?;
+    let gone =
+        sqlx::query("DELETE FROM invites WHERE guild_id = $1 AND code = $2 AND ($3::uuid IS NULL OR created_by = $3)")
+            .bind(guild_id.0)
+            .bind(code)
+            .bind(only)
+            .execute(&state.db)
+            .await?;
+    if gone.rows_affected() == 0 { Err(ApiError::NotFound) } else { Ok(StatusCode::NO_CONTENT) }
 }
 
 /// Uses an invite once if code and password match and it is still valid.

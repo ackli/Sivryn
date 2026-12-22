@@ -219,9 +219,17 @@ impl ApiClient {
         self.get(&format!("/guilds/{guild}/members")).await
     }
 
-    /// A new invite: its code goes into the link, its password is sent separately.
-    pub async fn create_invite(&self, guild: GuildId) -> Result<InviteCreated, ClientError> {
-        self.post(&format!("/guilds/{guild}/invites"), &CreateInviteRequest::default()).await
+    pub async fn create_invite(&self, guild: GuildId, req: &CreateInviteRequest) -> Result<InviteCreated, ClientError> {
+        self.post(&format!("/guilds/{guild}/invites"), req).await
+    }
+
+    /// Invites that still work: everyone's when managing the server, otherwise my own.
+    pub async fn invites(&self, guild: GuildId) -> Result<Vec<InviteSummary>, ClientError> {
+        self.get(&format!("/guilds/{guild}/invites")).await
+    }
+
+    pub async fn cancel_invite(&self, guild: GuildId, code: &str) -> Result<(), ClientError> {
+        self.delete(&format!("/guilds/{guild}/invites/{code}")).await
     }
 
     pub async fn accept_invite(&self, code: &str, password: &str) -> Result<GuildWithChannels, ClientError> {

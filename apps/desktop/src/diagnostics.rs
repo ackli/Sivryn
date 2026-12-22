@@ -53,7 +53,7 @@ pub fn init() {
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         os = %os_version(),
-        args = ?std::env::args().skip(1).collect::<Vec<_>>(),
+        args = ?crate::links::redacted(std::env::args().skip(1)),
         "starting"
     );
 }

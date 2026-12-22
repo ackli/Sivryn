@@ -8,9 +8,9 @@ server under your own domain with a single `docker compose up`.
 > **Status: early development.** The server, the protocol and the media engine compile, and
 > the core paths have tests. Nothing has been battle-tested yet. See the [roadmap](#roadmap).
 
-> **This is a fork** of [RTBGG/Sivryn](https://github.com/RTBGG/Sivryn) with password-protected
-> invites, end-to-end encrypted voice channels and GIFs. What changed and why:
-> [docs/CHANGEMENTS-FORK.md](docs/CHANGEMENTS-FORK.md) (French), [CHANGELOG](CHANGELOG.md) (English).
+> **This is a fork** of [RTBGG/Sivryn](https://github.com/RTBGG/Sivryn) with invites that
+> expire and can be cancelled, end-to-end encrypted voice channels and GIFs. What changed and why:
+> [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md).
 > Build server and client from this repository: the published ones are the original project's and
 > don't work with this fork's invites.
 
@@ -70,8 +70,8 @@ version. Back up and migrate the database before changing the major version.
 
 The domain itself shows a small page with a download of the newest desktop client (looked up
 on GitHub; `SIVRYN_DOWNLOAD_REPO` names another repository, empty hides the button). Invites
-are shared as links, `https://your.domain/CODE`, plus a generated password that is sent
-separately; the link alone lets nobody in. They run out after 7 days or 10 uses. The page opens the installed app at the invite
+are shared as links, `https://your.domain/CODE#PASSWORD`; the password can also be sent
+separately. They are for one person and one day unless changed, and can be cancelled. The page opens the installed app at the invite
 (`sivryn://`) and offers the download to everyone else.
 
 Files sent in chats are stored encrypted on the `files` volume (only ciphertext; the keys

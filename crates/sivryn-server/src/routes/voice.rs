@@ -20,7 +20,9 @@ use crate::error::{ApiError, ApiResult};
 
 /// Participant attribute a client sets to "1" while its sound is off.
 pub const DEAFENED_ATTRIBUTE: &str = "deafened";
-const TOKEN_TTL: Duration = Duration::from_secs(10 * 60);
+/// Clients connect right after asking for a token. Keep it short: a token still
+/// opens the room after its user was kicked.
+const TOKEN_TTL: Duration = Duration::from_secs(2 * 60);
 const LIVEKIT_API_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub async fn join(

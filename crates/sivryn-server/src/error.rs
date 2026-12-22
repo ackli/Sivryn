@@ -16,11 +16,13 @@ pub enum ApiError {
     /// Registration on an invite-only instance without a code.
     #[error("an invite code is needed to register")]
     InviteRequired,
-    /// An invite code that doesn't exist, expired or is used up.
-    #[error("the invite code is invalid, expired or used up")]
+    /// A wrong invite code or password, or an invite that expired or is used up.
+    #[error("the invite code or password is wrong, or the invite expired or is used up")]
     InvalidInvite,
     #[error("registration is closed on this instance")]
     RegistrationClosed,
+    #[error("too many failed attempts; try again in a few minutes")]
+    RateLimited,
     #[error("not found")]
     NotFound,
     #[error("{0}")]
@@ -42,6 +44,7 @@ impl ApiError {
             Self::InviteRequired => (StatusCode::FORBIDDEN, "invite_required"),
             Self::InvalidInvite => (StatusCode::FORBIDDEN, "invalid_invite"),
             Self::RegistrationClosed => (StatusCode::FORBIDDEN, "registration_closed"),
+            Self::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             Self::NotImplemented(_) => (StatusCode::NOT_IMPLEMENTED, "not_implemented"),

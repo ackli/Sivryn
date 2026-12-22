@@ -1,16 +1,18 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use sivryn_protocol::UserId;
 use sivryn_protocol::api::{LoginRequest, RegisterRequest, RegistrationMode, SessionResponse};
 use sivryn_protocol::gateway::{Audience, Event};
 use sivryn_protocol::model::User;
-use sivryn_protocol::{GuildId, UserId};
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::auth::{self, AuthUser};
 use crate::db::{self, UserRow};
 use crate::error::{ApiError, ApiResult};
+use crate::limit::ClientIp;
+use crate::routes::invites;
 
 const MIN_PASSWORD_LEN: usize = 10;
 
@@ -26,6 +28,7 @@ fn validate_username(name: &str) -> ApiResult<()> {
 
 pub async fn register(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     Json(req): Json<RegisterRequest>,
 ) -> ApiResult<(StatusCode, Json<SessionResponse>)> {
     validate_username(&req.username)?;
@@ -33,6 +36,8 @@ pub async fn register(
         return Err(ApiError::BadRequest(format!("password must be at least {MIN_PASSWORD_LEN} characters")));
     }
 
+    let attempt = state.limiter.begin(ip)?;
+    let hash = hash_password(req.password).await?;
     let mut tx = state.db.begin().await?;
 
     let (user_count,): (i64,) = sqlx::query_as("SELECT count(*) FROM users").fetch_one(&mut *tx).await?;
@@ -50,33 +55,12 @@ pub async fn register(
             (RegistrationMode::InviteOnly, None) => return Err(ApiError::InviteRequired),
             (_, None) => {}
             (_, Some(code)) => {
-                let instance = sqlx::query(
-                    "UPDATE invites SET uses = uses + 1
-                     WHERE code = $1 AND guild_id IS NULL
-                       AND (max_uses IS NULL OR uses < max_uses)
-                       AND (expires_at IS NULL OR expires_at > now())",
-                )
-                .bind(code)
-                .execute(&mut *tx)
-                .await?;
-                if instance.rows_affected() == 0 {
-                    let guild: Option<(Uuid,)> = sqlx::query_as(
-                        "UPDATE invites SET uses = uses + 1
-                         WHERE code = $1 AND guild_id IS NOT NULL
-                           AND (max_uses IS NULL OR uses < max_uses)
-                           AND (expires_at IS NULL OR expires_at > now())
-                         RETURNING guild_id",
-                    )
-                    .bind(code)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-                    join_guild = Some(GuildId(guild.ok_or(ApiError::InvalidInvite)?.0));
-                }
+                let password = req.invite_password.as_deref().unwrap_or_default();
+                join_guild = invites::redeem(&mut tx, code, password).await?;
             }
         }
     }
 
-    let hash = auth::hash_password(&req.password)?;
     let user: UserRow =
         sqlx::query_as("INSERT INTO users (id, username, password_hash, is_admin) VALUES ($1, $2, $3, $4) RETURNING *")
             .bind(Uuid::now_v7())
@@ -99,6 +83,7 @@ pub async fn register(
             .await?;
     }
     tx.commit().await?;
+    attempt.succeeded();
     let id = UserId(user.id);
     let user: User = user.into();
     if let Some(guild_id) = join_guild {
@@ -109,15 +94,29 @@ pub async fn register(
     Ok((StatusCode::CREATED, Json(SessionResponse { token, user })))
 }
 
-pub async fn login(State(state): State<AppState>, Json(req): Json<LoginRequest>) -> ApiResult<Json<SessionResponse>> {
+/// Password hashing takes a while on purpose: keep it off the async threads.
+async fn hash_password(password: String) -> ApiResult<String> {
+    let hash = tokio::task::spawn_blocking(move || auth::hash_password(&password)).await;
+    Ok(hash.map_err(anyhow::Error::from)??)
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<LoginRequest>,
+) -> ApiResult<Json<SessionResponse>> {
+    let attempt = state.limiter.begin(ip)?;
     let user: Option<UserRow> = sqlx::query_as("SELECT * FROM users WHERE lower(username) = lower($1)")
         .bind(&req.username)
         .fetch_optional(&state.db)
         .await?;
 
-    let user = user
-        .filter(|u| u.password_hash.as_deref().is_some_and(|h| auth::verify_password(&req.password, h)))
-        .ok_or(ApiError::Unauthorized)?;
+    let stored = user.as_ref().and_then(|u| u.password_hash.clone());
+    let valid = tokio::task::spawn_blocking(move || auth::verify_login(&req.password, stored.as_deref()))
+        .await
+        .map_err(anyhow::Error::from)?;
+    let user = user.filter(|_| valid).ok_or(ApiError::Unauthorized)?;
+    attempt.succeeded();
 
     let token = auth::create_session(&state.db, UserId(user.id), state.config.session_ttl_days).await?;
     Ok(Json(SessionResponse { token, user: user.into() }))

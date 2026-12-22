@@ -184,11 +184,17 @@ async fn connect_inner(
         leave(old).await;
     }
     let join = s.api.join_voice(channel).await.map_err(|e| e.to_string())?;
+    if !sivryn_client_core::is_secure_url(&join.livekit_url) {
+        return Err(t("call.insecure").into());
+    }
+    let mut key_epoch = None;
     let media_key = if join.e2ee {
         if !chat::ensure_group(&s, channel).await? {
             return Err(t("call.waiting_for_key").into());
         }
-        Some(s.mls.borrow().media_key(channel).map_err(|e| e.to_string())?)
+        let mls = s.mls.borrow();
+        key_epoch = mls.epoch(channel);
+        Some(mls.media_key(channel).map_err(|e| e.to_string())?)
     } else {
         None
     };
@@ -238,6 +244,21 @@ async fn connect_inner(
     spawn_forever(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            // A new MLS epoch (someone joined or left the channel) means a new
+            // key. Compared here rather than on events, so changes made by this
+            // device or while still connecting count too.
+            if key_epoch.is_some() {
+                let mls = s.mls.borrow();
+                let epoch = mls.epoch(channel);
+                if epoch != key_epoch
+                    && let Ok(key) = mls.media_key(channel)
+                    && let Some(call) = state.call.peek().as_ref().filter(|c| c.channel == channel)
+                    && let Some(vc) = call.call.borrow().as_ref()
+                {
+                    vc.update_media_key(key);
+                    key_epoch = epoch;
+                }
+            }
             let mut now = voices.speaking();
             if voices.transmitting() {
                 now.push(me.clone());

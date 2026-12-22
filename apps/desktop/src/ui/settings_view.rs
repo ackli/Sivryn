@@ -812,6 +812,12 @@ fn PrivacyPage() -> Element {
             on: settings.link_previews,
             onchange: move |v| state.update_settings(|s| s.link_previews = v),
         }
+        ToggleRow {
+            label: t("privacy.load_gifs").to_string(),
+            hint: t("privacy.load_gifs_hint").to_string(),
+            on: settings.load_gifs,
+            onchange: move |v| state.update_settings(|s| s.load_gifs = v),
+        }
         Field { label: t("privacy.blocked").to_string(),
             if blocked.is_empty() {
                 div { class: "muted", {t("privacy.blocked_none")} }

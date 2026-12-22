@@ -1,11 +1,23 @@
-# Everything runs on one domain: LiveKit signaling under /rtc and /twirp,
+# Everything runs on one domain: LiveKit signaling under /rtc,
 # the Sivryn API and gateway under everything else. Caddy obtains and renews
 # the TLS certificate automatically.
 
 {$SIVRYN_DOMAIN} {
 	encode zstd gzip
 
-	@livekit path /rtc /rtc/* /twirp/*
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		# Invite links must not leak to other sites.
+		Referrer-Policy no-referrer
+	}
+
+	# LiveKit's admin API (/twirp) stays inside: only the Sivryn server uses it,
+	# over the internal network.
+	respond /twirp/* 404
+
+	@livekit path /rtc /rtc/*
 	handle @livekit {
 		reverse_proxy livekit:7880
 	}

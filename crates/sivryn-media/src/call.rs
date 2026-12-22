@@ -258,11 +258,13 @@ impl VoiceCall {
     }
 
     /// Rotates the frame encryption key after an MLS epoch change.
-    pub fn update_media_key(&self, key: Vec<u8>, epoch: u64) {
+    pub fn update_media_key(&self, key: Vec<u8>) {
         if let Some(provider) = &self.key_provider {
-            // Key indices wrap; LiveKit keeps a small window of recent keys so
-            // in-flight frames from the previous epoch still decrypt.
-            provider.set_shared_key(key, (epoch % 16) as i32);
+            // Always slot 0: LiveKit encrypts with that one whichever slot was
+            // set last. With another slot everyone would keep sending with the
+            // key from when they joined, and people joining later (who have the
+            // new key in slot 0) couldn't hear them.
+            provider.set_shared_key(key, 0);
         }
     }
 

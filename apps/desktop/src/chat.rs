@@ -346,19 +346,12 @@ pub fn receive(s: &Session, channel: ChannelId, messages: &[Message]) -> Vec<Rec
 }
 
 /// Applies a commit relayed by the gateway.
-pub fn apply_commit(s: &Session, channel: ChannelId, commit: &str) -> Option<u64> {
-    let result = s.mls.borrow_mut().process(channel, commit);
-    let epoch = match result {
-        Ok(Incoming::EpochChanged { epoch }) => Some(epoch),
-        Ok(_) => None,
-        Err(e) => {
-            // Our own commits come back too; they're already applied.
-            tracing::debug!(error = %e, %channel, "commit not applied");
-            None
-        }
-    };
+pub fn apply_commit(s: &Session, channel: ChannelId, commit: &str) {
+    if let Err(e) = s.mls.borrow_mut().process(channel, commit) {
+        // Our own commits come back too; they're already applied.
+        tracing::debug!(error = %e, %channel, "commit not applied");
+    }
     s.persist_mls();
-    epoch
 }
 
 /// After new history keys arrived: goes back through the channel's messages
@@ -464,7 +457,12 @@ pub(crate) mod tests {
     pub(crate) async fn session(instance: &str, name: &str) -> Session {
         let mut api = ApiClient::new(instance).unwrap();
         let username = format!("{name}{}", uuid_suffix());
-        let req = RegisterRequest { username, password: "history-test-password".into(), invite_code: None };
+        let req = RegisterRequest {
+            username,
+            password: "history-test-password".into(),
+            invite_code: None,
+            invite_password: None,
+        };
         let user = api.register(&req).await.unwrap();
         let store = Store::in_memory(AccountId { instance: instance.into(), user_id: user.id });
         Session::with_device(api, user, store).await.unwrap()
@@ -497,8 +495,8 @@ pub(crate) mod tests {
         let bob = session(&instance, "bob").await;
         let g = alice.api.create_guild("Call", "Text", "Voice").await.unwrap();
         let channel = g.channels.iter().find(|c| c.kind == ChannelKind::Voice).unwrap().id;
-        let code = alice.api.create_invite(g.guild.id).await.unwrap();
-        bob.api.accept_invite(&code).await.unwrap();
+        let invite = alice.api.create_invite(g.guild.id).await.unwrap();
+        bob.api.accept_invite(&invite.code, &invite.password).await.unwrap();
 
         let connect = async |s: &Session| {
             let join = s.api.join_voice(channel).await.unwrap();
@@ -552,8 +550,8 @@ pub(crate) mod tests {
             send(&alice, channel, content, MessageKind::Message, None).await.unwrap();
         }
 
-        let code = alice.api.create_invite(g.guild.id).await.unwrap();
-        bob.api.accept_invite(&code).await.unwrap();
+        let invite = alice.api.create_invite(g.guild.id).await.unwrap();
+        bob.api.accept_invite(&invite.code, &invite.password).await.unwrap();
         // What alice's client does on MemberJoin.
         sync_members(&alice, channel).await.unwrap();
 
@@ -585,8 +583,8 @@ pub(crate) mod tests {
         let content = MessageContent { body: "before".into(), ..Default::default() };
         send(&alice, channel, content, MessageKind::Message, None).await.unwrap();
 
-        let code = alice.api.create_invite(g.guild.id).await.unwrap();
-        bob.api.accept_invite(&code).await.unwrap();
+        let invite = alice.api.create_invite(g.guild.id).await.unwrap();
+        bob.api.accept_invite(&invite.code, &invite.password).await.unwrap();
         // add_user's commit, without the key message yet.
         let claimed = alice.api.claim_key_packages(bob.user.id).await.unwrap();
         let kps: Vec<String> = claimed.iter().map(|c| c.key_package.clone()).collect();
@@ -622,8 +620,8 @@ pub(crate) mod tests {
         let content = MessageContent { body: "before".into(), ..Default::default() };
         send(&alice, channel, content, MessageKind::Message, None).await.unwrap();
 
-        let code = alice.api.create_invite(g.guild.id).await.unwrap();
-        bob.api.accept_invite(&code).await.unwrap();
+        let invite = alice.api.create_invite(g.guild.id).await.unwrap();
+        bob.api.accept_invite(&invite.code, &invite.password).await.unwrap();
         assert!(!ensure_group(&bob, channel).await.unwrap(), "bob started a group of his own");
 
         sync_members(&alice, channel).await.unwrap();

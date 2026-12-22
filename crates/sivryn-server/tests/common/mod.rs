@@ -12,7 +12,7 @@ use reqwest::StatusCode;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use sivryn_protocol::api::{RegistrationMode, SessionResponse};
+use sivryn_protocol::api::{GifConfig, RegistrationMode, SessionResponse};
 use sivryn_protocol::media::{CameraLimits, ScreenShareLimits};
 use sivryn_protocol::model::User;
 use sivryn_server::config::{Config, LiveKitConfig};
@@ -84,14 +84,19 @@ impl TestApp {
             files_dir: std::env::temp_dir().join(format!("sivryn-test-files-{schema}")),
             max_upload_bytes: 1024 * 1024,
             download_repo: None,
+            gifs: GifConfig { giphy_api_key: Some("gif-key".into()), rating: "pg".into() },
         };
         let state = AppState {
             db: db.clone(),
             config: Arc::new(config),
             events: EventBus::in_process(),
             presence: Default::default(),
+            limiter: Default::default(),
         };
-        tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
+        tokio::spawn(async move {
+            let app = router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+            axum::serve(listener, app).await.unwrap()
+        });
 
         Some(Self { url: format!("http://{addr}"), db, http: reqwest::Client::new(), admin, schema })
     }
@@ -188,8 +193,13 @@ impl TestApp {
         (resp.status(), resp.bytes().await.unwrap().to_vec())
     }
 
-    pub async fn try_register(&self, username: &str, invite_code: Option<&str>) -> (StatusCode, Value) {
-        let body = serde_json::json!({ "username": username, "password": PASSWORD, "invite_code": invite_code });
+    pub async fn try_register(&self, username: &str, invite: Option<(&str, &str)>) -> (StatusCode, Value) {
+        let body = serde_json::json!({
+            "username": username,
+            "password": PASSWORD,
+            "invite_code": invite.map(|i| i.0),
+            "invite_password": invite.map(|i| i.1),
+        });
         self.request(reqwest::Method::POST, "/auth/register", None, Some(&body)).await
     }
 

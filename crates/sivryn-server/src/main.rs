@@ -26,10 +26,17 @@ async fn serve() -> anyhow::Result<()> {
     let events = event_bus(&config).await?;
 
     let bind = config.bind;
-    let app = router(AppState { db, config: Arc::new(config), events, presence: Default::default() });
+    let app = router(AppState {
+        db,
+        config: Arc::new(config),
+        events,
+        presence: Default::default(),
+        limiter: Default::default(),
+    });
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(%bind, "sivryn-server listening");
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
     Ok(())
 }

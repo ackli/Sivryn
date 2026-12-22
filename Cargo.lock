@@ -8656,6 +8656,7 @@ dependencies = [
  "deep_filter",
  "futures",
  "livekit",
+ "livekit-api",
  "ndarray",
  "nnnoiseless",
  "nokhwa",

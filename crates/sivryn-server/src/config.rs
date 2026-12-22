@@ -4,7 +4,7 @@ use std::env;
 use std::net::SocketAddr;
 
 use anyhow::{Context, bail};
-use sivryn_protocol::api::RegistrationMode;
+use sivryn_protocol::api::{GifConfig, RegistrationMode};
 use sivryn_protocol::media::{CameraLimits, ScreenShareLimits, VideoCodec};
 
 #[derive(Clone, Debug)]
@@ -28,6 +28,8 @@ pub struct Config {
     /// GitHub repository (`owner/name`) whose newest release the web page offers
     /// for download (`SIVRYN_DOWNLOAD_REPO`, default `RTBGG/Sivryn`, empty for none).
     pub download_repo: Option<String>,
+    /// GIF search (`SIVRYN_GIPHY_API_KEY`, off without a key, and `SIVRYN_GIPHY_RATING`).
+    pub gifs: GifConfig,
 }
 
 #[derive(Clone, Debug)]
@@ -87,10 +89,19 @@ impl Config {
             Err(_) => None,
         };
 
+        let database_url = required("SIVRYN_DATABASE_URL")?;
+        if database_url.contains(":change-me@") {
+            bail!("POSTGRES_PASSWORD is still the example value; use a random one (openssl rand -hex 32)");
+        }
+        let rating = var_or("SIVRYN_GIPHY_RATING", "pg-13");
+        if !["g", "pg", "pg-13", "r"].contains(&rating.as_str()) {
+            bail!("SIVRYN_GIPHY_RATING must be g, pg, pg-13 or r, got {rating:?}");
+        }
+
         Ok(Self {
             bind: var_or("SIVRYN_BIND", "0.0.0.0:8080").parse().context("SIVRYN_BIND is not a valid socket address")?,
             instance_name: var_or("SIVRYN_INSTANCE_NAME", "Sivryn"),
-            database_url: required("SIVRYN_DATABASE_URL")?,
+            database_url,
             registration,
             session_ttl_days: parse_or("SIVRYN_SESSION_TTL_DAYS", 30)?,
             livekit: LiveKitConfig {
@@ -100,7 +111,7 @@ impl Config {
                     _ => http_url(&required("SIVRYN_LIVEKIT_URL")?)?,
                 },
                 api_key: required("LIVEKIT_API_KEY")?,
-                api_secret: required("LIVEKIT_API_SECRET")?,
+                api_secret: signing_secret(required("LIVEKIT_API_SECRET")?)?,
             },
             screen_share,
             camera,
@@ -110,12 +121,25 @@ impl Config {
             max_upload_bytes: parse_or::<u64>("SIVRYN_MAX_UPLOAD_MB", 100)? * 1024 * 1024,
             download_repo: Some(var_or("SIVRYN_DOWNLOAD_REPO", "RTBGG/Sivryn").trim().to_owned())
                 .filter(|r| !r.is_empty()),
+            gifs: GifConfig {
+                giphy_api_key: Some(var_or("SIVRYN_GIPHY_API_KEY", "").trim().to_owned()).filter(|k| !k.is_empty()),
+                rating,
+            },
         })
     }
 }
 
 fn required(name: &str) -> anyhow::Result<String> {
     env::var(name).with_context(|| format!("environment variable {name} is required"))
+}
+
+/// Whoever knows this secret can enter and control every call, so an example
+/// value or a short one is refused.
+fn signing_secret(secret: String) -> anyhow::Result<String> {
+    if secret.len() < 32 || secret.contains("change-me") {
+        bail!("LIVEKIT_API_SECRET must be at least 32 random characters (openssl rand -hex 32)");
+    }
+    Ok(secret)
 }
 
 fn var_or(name: &str, default: &str) -> String {
@@ -178,6 +202,13 @@ mod tests {
         assert!(websocket_url("livekit.example.com").is_err());
         assert_eq!(http_url("wss://livekit.example.com").unwrap(), "https://livekit.example.com");
         assert_eq!(http_url("http://livekit:7880/").unwrap(), "http://livekit:7880");
+    }
+
+    #[test]
+    fn weak_signing_secrets_are_refused() {
+        assert!(signing_secret("short".into()).is_err());
+        assert!(signing_secret("change-me-to-at-least-32-random-characters".into()).is_err());
+        assert!(signing_secret("0123456789abcdef0123456789abcdef".into()).is_ok());
     }
 
     #[test]

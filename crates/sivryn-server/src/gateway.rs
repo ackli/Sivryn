@@ -21,13 +21,16 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(75);
 const IDENTIFY_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Clients only identify and send heartbeats.
+const MAX_CLIENT_MESSAGE: usize = 16 * 1024;
+
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 type Tx = SplitSink<WebSocket, WsMessage>;
 type Rx = SplitStream<WebSocket>;
 
 pub async fn handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
-    ws.on_upgrade(move |socket| async move {
+    ws.max_message_size(MAX_CLIENT_MESSAGE).on_upgrade(move |socket| async move {
         let (mut tx, mut rx) = socket.split();
         let result = run(&mut tx, &mut rx, state).await;
         if let Err(e) = &result {

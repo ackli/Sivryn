@@ -1,5 +1,5 @@
 //! Invite links (`sivryn://join/…`, see `links.rs`): signed in to the link's
-//! instance, Sivryn joins the server right away; signed out, the login screen
+//! instance, Sivryn asks for the invite's password and joins; signed out, the login screen
 //! is filled in with the instance and the code; signed in elsewhere, a dialog
 //! offers to sign out and continue there.
 
@@ -16,14 +16,14 @@ use crate::links::{self, Invite};
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingInvite {
     pub invite: Invite,
-    /// Its code was used to sign up, which may have used it up.
-    pub signed_up: bool,
+    /// The password it was signed up with, which may have used it up.
+    pub password: Option<String>,
 }
 
 /// Picks up an invite link that started Sivryn or reached it since.
 pub fn arrived(mut state: AppState) {
     let Some(invite) = links::take() else { return };
-    state.invite.set(Some(PendingInvite { invite, signed_up: false }));
+    state.invite.set(Some(PendingInvite { invite, password: None }));
     process(state);
 }
 
@@ -37,13 +37,21 @@ pub fn process(mut state: AppState) {
         state.modal.set(Some(Modal::ForeignInvite));
         return;
     }
+    // The link doesn't contain the password: the dialog asks for it.
+    let Some(password) = pending.password else {
+        state.modal.set(Some(Modal::JoinGuild));
+        return;
+    };
     state.invite.set(None);
     spawn_forever(async move {
-        match s.api.accept_invite(&pending.invite.code).await {
+        match s.api.accept_invite(&pending.invite.code, &password).await {
             Ok(g) => super::shell::open_joined_guild(state, g),
-            // Signing up used up an instance invite, which joins no server.
-            Err(_) if pending.signed_up => {}
-            Err(e) => state.toast(format!("{}: {e}", t("invite.link_failed")), true),
+            // Signing up joined the server already, or used up an instance
+            // invite, which joins none.
+            Err(e) => {
+                tracing::debug!(error = %e, "invite already used to sign up");
+                state.report(state.refresh().await);
+            }
         }
     });
 }

@@ -41,20 +41,21 @@ impl PartialEq for Session {
 
 impl Session {
     /// Logs in (or registers) with a password.
-    /// Signs in, or registers a new account.
+    /// Signs in, or registers a new account (with an invite's code and password).
     pub async fn login(
         instance: &str,
         username: &str,
         password: &str,
         register: bool,
-        invite_code: Option<&str>,
+        invite: Option<(&str, &str)>,
     ) -> Result<Self, String> {
         let mut api = ApiClient::new(instance).map_err(|e| e.to_string())?;
         let user = if register {
             let req = RegisterRequest {
                 username: username.into(),
                 password: password.into(),
-                invite_code: invite_code.map(str::to_owned),
+                invite_code: invite.map(|i| i.0.to_owned()),
+                invite_password: invite.map(|i| i.1.to_owned()),
             };
             api.register(&req).await
         } else {
@@ -190,10 +191,12 @@ fn sign_in_error(e: sivryn_client_core::ClientError) -> String {
             "invite_required" => "login.error.invite_required",
             "invalid_invite" => "login.error.invalid_invite",
             "registration_closed" => "login.error.registration_closed",
+            "rate_limited" => "login.error.rate_limited",
             "unauthorized" => "login.error.wrong_password",
             "conflict" => "login.error.username_taken",
             _ => return e.to_string(),
         },
+        ClientError::Insecure => "login.error.insecure",
         ClientError::Network(_) => "login.error.unreachable",
         _ => return e.to_string(),
     };

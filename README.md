@@ -8,6 +8,12 @@ server under your own domain with a single `docker compose up`.
 > **Status: early development.** The server, the protocol and the media engine compile, and
 > the core paths have tests. Nothing has been battle-tested yet. See the [roadmap](#roadmap).
 
+> **This is a fork** of [RTBGG/Sivryn](https://github.com/RTBGG/Sivryn) with password-protected
+> invites, end-to-end encrypted voice channels and GIFs. What changed and why:
+> [docs/CHANGEMENTS-FORK.md](docs/CHANGEMENTS-FORK.md) (French), [CHANGELOG](CHANGELOG.md) (English).
+> Build server and client from this repository: the published ones are the original project's and
+> don't work with this fork's invites.
+
 ## Features
 
 - **Voice and video** over a LiveKit SFU. Sivryn's own audio engine brings AI noise
@@ -17,8 +23,8 @@ server under your own domain with a single `docker compose up`.
 - **Crisp Screen sharing** Native capture (Windows Graphics Capture today; ScreenCaptureKit
   and PipeWire via the same code path later), hardware encoding, and AV1 with H.264 fallback.
   Temporal SVC keeps text sharp for viewers on weak connections.
-- **End-to-end encryption.** Text channels use MLS (RFC 9420). Voice and video can be
-  E2EE per channel, with keys derived from the same MLS group and rotated on every join or leave.
+- **End-to-end encryption.** Text channels use MLS (RFC 9420). Voice and video are
+  E2EE in every channel, with keys derived from the same MLS group and rotated on every join or leave.
   Servers can let new members read earlier messages through history keys that only travel
   inside MLS.
 - **At home on Windows.** Notification area icon with status and speaking indicator, call
@@ -47,10 +53,10 @@ Requirements: a Linux server with Docker, a domain pointing to it, and ports
 `80/tcp`, `443/tcp+udp`, `7881/tcp` and `7882/udp` open.
 
 ```sh
-git clone https://github.com/RTBGG/Sivryn.git
+git clone https://github.com/ackli/Sivryn.git
 cd Sivryn/deploy
 ./setup.sh            # asks for your domain, generates .env with random secrets
-docker compose up -d
+docker compose up -d --build   # without --build you get the original project's server
 ```
 
 Open the desktop app, enter `https://your.domain` and register. The first account becomes the
@@ -64,23 +70,40 @@ version. Back up and migrate the database before changing the major version.
 
 The domain itself shows a small page with a download of the newest desktop client (looked up
 on GitHub; `SIVRYN_DOWNLOAD_REPO` names another repository, empty hides the button). Invites
-are shared as links, `https://your.domain/CODE`: the page opens the installed app at the invite
+are shared as links, `https://your.domain/CODE`, plus a generated password that is sent
+separately; the link alone lets nobody in. They run out after 7 days or 10 uses. The page opens the installed app at the invite
 (`sivryn://`) and offers the download to everyone else.
 
 Files sent in chats are stored encrypted on the `files` volume (only ciphertext; the keys
 travel inside the encrypted messages). `SIVRYN_MAX_UPLOAD_MB` limits the size per file
 (default 100).
 
+For the GIF button, set `SIVRYN_GIPHY_API_KEY` to a free key from
+[GIPHY](https://developers.giphy.com). GIFs are sent as links and loaded from GIPHY by each
+client, which GIPHY requires; everyone can turn off automatic loading under privacy.
+
 If you already run a reverse proxy, remove `caddy` from `COMPOSE_PROFILES` and proxy
-`/rtc*` and `/twirp*` to `127.0.0.1:7880` (LiveKit) and everything else to
-`127.0.0.1:8080` (Sivryn).
+`/rtc*` to `127.0.0.1:7880` (LiveKit) and everything else to `127.0.0.1:8080` (Sivryn).
+Don't expose `/twirp*`, LiveKit's admin API. The proxy has to add the client's address to
+`X-Forwarded-For`: failed sign-ins and invite attempts are limited per address.
+
+### What is reachable from outside
+
+| Port | What | Protected by |
+|---|---|---|
+| `443/tcp+udp` (`80` redirects) | API, gateway, call signaling | TLS, session or call token |
+| `7881/tcp`, `7882/udp` | Call media | DTLS-SRTP and end-to-end encryption, signed 2-minute token to enter |
+
+PostgreSQL, LiveKit's admin API and NATS stay on internal networks. The desktop client refuses
+unencrypted addresses except on its own computer. The first account becomes admin: register it
+right after the first start, before sharing the address.
 
 ### Coolify
 
 Use [`deploy/docker-compose.coolify.yml`](deploy/docker-compose.coolify.yml). It leaves HTTPS
 to Coolify's proxy, lets Coolify generate all secrets and needs no repository files at runtime.
 
-1. **New Resource → Public Repository** with `https://github.com/RTBGG/Sivryn`, build pack
+1. **New Resource → Public Repository** with `https://github.com/ackli/Sivryn`, build pack
    **Docker Compose**, compose file `/deploy/docker-compose.coolify.yml`.
 2. Assign two domains: `sivryn` → `https://chat.example.com` (port 8080) and
    `livekit` → `https://livekit.example.com` (port 7880). LiveKit needs its own subdomain.

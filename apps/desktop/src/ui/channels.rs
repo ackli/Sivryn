@@ -500,7 +500,7 @@ pub fn CreateChannelDialog(guild: GuildId, category: Option<CategoryId>, kind: C
         let req = sivryn_client_core::protocol::api::CreateChannelRequest {
             name: value,
             kind: *kind.peek(),
-            e2ee: false,
+            e2ee: *kind.peek() == ChannelKind::Voice,
             category_id: category,
         };
         spawn(async move {

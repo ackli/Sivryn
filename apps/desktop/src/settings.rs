@@ -36,6 +36,10 @@ pub struct Settings {
     pub member_list: bool,
     /// Attach previews of the first link to messages you send.
     pub link_previews: bool,
+    /// Load GIFs from GIPHY right away instead of after a click.
+    pub load_gifs: bool,
+    /// Favorite GIFs, newest first (only links, never the GIFs themselves).
+    pub favorite_gifs: Vec<crate::gifs::Gif>,
     /// Folded channel categories.
     pub collapsed_categories: std::collections::HashSet<CategoryId>,
     /// Ask before leaving one voice channel for another.
@@ -70,6 +74,8 @@ impl Default for Settings {
             muted_users: Default::default(),
             member_list: true,
             link_previews: true,
+            load_gifs: true,
+            favorite_gifs: Vec::new(),
             collapsed_categories: Default::default(),
             confirm_voice_switch: true,
             auto_update: true,
@@ -257,6 +263,10 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        // Tests must not touch the settings of whoever runs them.
+        if cfg!(test) {
+            return;
+        }
         let Some(path) = path() else { return };
         // Write to a temporary file first so a crash never leaves half a file.
         let tmp = path.with_extension("json.tmp");

@@ -10,8 +10,9 @@ mod files;
 mod friends;
 mod guilds;
 mod instance;
+mod invites;
 
-pub(crate) use instance::preview;
+pub(crate) use invites::preview;
 mod messages;
 mod mls;
 mod roles;
@@ -25,7 +26,8 @@ pub fn api(max_upload_bytes: u64) -> Router<AppState> {
     let upload_limit = DefaultBodyLimit::max(max_upload_bytes as usize + UPLOAD_OVERHEAD);
     Router::new()
         .route("/instance", get(instance::info))
-        .route("/instance/invites", post(instance::create_invite))
+        .route("/instance/invites", post(invites::create_for_instance))
+        .route("/gifs", get(instance::gifs))
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
@@ -90,8 +92,8 @@ pub fn api(max_upload_bytes: u64) -> Router<AppState> {
         .route("/guilds/{guild_id}/bans/{user_id}", put(guilds::ban).delete(guilds::unban))
         .route("/guilds/{guild_id}/voice", get(voice::guild_states))
         .route("/guilds/{guild_id}/channels", post(guilds::create_channel))
-        .route("/guilds/{guild_id}/invites", post(guilds::create_invite))
-        .route("/invites/{code}", get(instance::invite_preview).post(guilds::accept_invite))
+        .route("/guilds/{guild_id}/invites", post(invites::create_for_guild))
+        .route("/invites/{code}", get(invites::show).post(invites::accept))
         .route("/channels/{channel_id}", axum::routing::patch(guilds::update_channel).delete(guilds::delete_channel))
         .route("/channels/{channel_id}/read", put(users::ack))
         .route("/channels/{channel_id}/mute", put(users::mute).delete(users::unmute))

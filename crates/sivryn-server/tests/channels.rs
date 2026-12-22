@@ -25,7 +25,10 @@ async fn guild(app: &TestApp, user: &TestUser, id: impl std::fmt::Display) -> Gu
 async fn join(app: &TestApp, owner: &TestUser, member: &TestUser, guild: &GuildWithChannels) {
     let invite: Value = app.post_ok(&format!("/guilds/{}/invites", guild.guild.id), &owner.token, json!(null)).await;
     let code = invite["code"].as_str().unwrap();
-    assert_eq!(app.post(&format!("/invites/{code}"), &member.token, json!(null)).await.0, StatusCode::OK);
+    assert_eq!(
+        app.post(&format!("/invites/{code}"), &member.token, json!({ "password": invite["password"] })).await.0,
+        StatusCode::OK
+    );
 }
 
 async fn device(app: &TestApp, user: &TestUser) -> DeviceId {

@@ -20,6 +20,7 @@ mod db;
 mod error;
 pub mod events;
 mod gateway;
+pub mod limit;
 pub mod presence;
 mod routes;
 mod storage;
@@ -34,6 +35,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub events: EventBus,
     pub presence: presence::Presence,
+    pub limiter: limit::Limiter,
 }
 
 /// Connects to PostgreSQL and applies pending migrations.

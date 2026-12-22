@@ -3,6 +3,33 @@
 What changed in each release, newest first. The release workflow uses the section of a tag as
 the notes of its GitHub release and of its update.
 
+## Unreleased
+
+### Invites
+
+- An invite is now a link plus a generated password, sent separately. The link alone lets
+  nobody in. Invites run out after 7 days or 10 uses. **Invites from before stop working.**
+- Failed sign-ins and invite attempts are limited per address.
+
+### Calls
+
+- All voice channels are end-to-end encrypted now, not only direct messages and groups.
+- Fixed key changes during a call: someone joining after one couldn't hear the others, and the
+  client that added or removed a member kept its old key.
+- Clients refuse unencrypted (`http://`, `ws://`) addresses except on their own computer.
+
+### Chat
+
+- GIF button with GIPHY search. Needs `SIVRYN_GIPHY_API_KEY` on the server.
+- Favorite GIFs: click the star on a GIF in the picker or in a message; they have their own tab.
+  They are kept on this computer.
+
+### Self-hosting
+
+- **Update server and clients together:** older clients can't use the new invites.
+- LiveKit's admin API is no longer reachable through Caddy, and the database has its own
+  internal network. The server refuses to start with example secrets.
+
 ## v0.1.0-alpha.23
 
 ### Emoji and reactions

@@ -72,6 +72,8 @@ pub enum PickerTarget {
     React(ChannelId, MessageId),
     /// Insert into a channel's message box.
     Composer(ChannelId),
+    /// Send a GIF to a channel (see `gif_picker`).
+    Gif(ChannelId),
 }
 
 pub fn open_for_reaction(mut state: AppState, channel: ChannelId, message: MessageId) {
@@ -94,6 +96,7 @@ fn choose(mut state: AppState, target: PickerTarget, emoji: &str) {
             // Back into the message box, right after the emoji.
             super::chat_view::focus_composer(channel);
         }
+        PickerTarget::Gif(_) => {}
     }
 }
 

@@ -61,6 +61,7 @@ pub enum Icon {
     Reply,
     Search,
     Smile,
+    Star,
     Trash,
     Upload,
     UserMinus,
@@ -231,6 +232,9 @@ fn shapes(icon: Icon) -> &'static [Shape] {
         Icon::Play => &[Path("m6 3 14 9-14 9V3z")],
         Icon::Reply => &[Path("m9 17-5-5 5-5"), Path("M20 18v-2a4 4 0 0 0-4-4H4")],
         Icon::Search => &[Circle(11.0, 11.0, 8.0), Path("m21 21-4.3-4.3")],
+        Icon::Star => {
+            &[Path("M12 2.5l2.95 5.98 6.6.96-4.78 4.65 1.13 6.57L12 17.56l-5.9 3.1 1.13-6.57L2.45 9.44l6.6-.96z")]
+        }
         Icon::Smile => {
             &[Circle(12.0, 12.0, 10.0), Path("M8 14s1.5 2 4 2 4-2 4-2"), Path("M9 9h.01"), Path("M15 9h.01")]
         }
@@ -278,7 +282,12 @@ fn shapes(icon: Icon) -> &'static [Shape] {
 }
 
 #[component]
-pub fn Svg(icon: Icon, #[props(default = 20)] size: u32, #[props(default = 2.0)] stroke: f32) -> Element {
+pub fn Svg(
+    icon: Icon,
+    #[props(default = 20)] size: u32,
+    #[props(default = 2.0)] stroke: f32,
+    #[props(default)] filled: bool,
+) -> Element {
     rsx! {
         svg {
             width: "{size}",
@@ -286,7 +295,7 @@ pub fn Svg(icon: Icon, #[props(default = 20)] size: u32, #[props(default = 2.0)]
             // Flex layouts would otherwise stretch or shrink the icon.
             style: "width: {size}px; height: {size}px; min-width: {size}px; min-height: {size}px; flex-shrink: 0;",
             view_box: "0 0 24 24",
-            fill: "none",
+            fill: if filled { "currentColor" } else { "none" },
             stroke: "currentColor",
             stroke_width: "{stroke}",
             stroke_linecap: "round",

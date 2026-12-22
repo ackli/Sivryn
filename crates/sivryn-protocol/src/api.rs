@@ -54,6 +54,45 @@ pub struct RegisterRequest {
     pub password: String,
     #[serde(default)]
     pub invite_code: Option<String>,
+    /// Goes with `invite_code`; the inviter sends it separately from the link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite_password: Option<String>,
+}
+
+/// `POST /api/v1/guilds/{id}/invites` and `POST /api/v1/instance/invites`;
+/// a `null` body uses the defaults.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CreateInviteRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_hours: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_uses: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InviteCreated {
+    /// The public part, shared as a link.
+    pub code: String,
+    /// The secret part. Only shown now: the server keeps just a hash.
+    pub password: String,
+    pub expires_at: DateTime<Utc>,
+    pub max_uses: u32,
+}
+
+/// `POST /api/v1/invites/{code}`
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AcceptInviteRequest {
+    pub password: String,
+}
+
+/// `GET /api/v1/gifs`: how clients search for GIFs. They talk to GIPHY
+/// themselves (its terms forbid going through another server).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GifConfig {
+    /// `None` when this instance has no GIF search.
+    pub giphy_api_key: Option<String>,
+    /// Strictest audience rating to show: `g`, `pg`, `pg-13` or `r`.
+    pub rating: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

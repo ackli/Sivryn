@@ -18,6 +18,9 @@ pub enum ClientError {
     NotLoggedIn,
     #[error("invalid instance URL: {0}")]
     InvalidUrl(String),
+    /// Plain HTTP to another computer: anyone on the way could read along.
+    #[error("this address has no encryption (https:// is required)")]
+    Insecure,
 }
 
 impl ClientError {
@@ -46,6 +49,21 @@ impl ClientError {
     }
 }
 
+/// Whether nobody on the way can read a connection to `url`: TLS, or an
+/// unencrypted one that never leaves this computer (test instances).
+pub fn is_secure_url(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else { return false };
+    match url.scheme() {
+        "https" | "wss" => true,
+        "http" | "ws" => {
+            let host = url.host_str().unwrap_or_default();
+            let ip = host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>();
+            host.eq_ignore_ascii_case("localhost") || ip.is_ok_and(|ip| ip.is_loopback())
+        }
+        _ => false,
+    }
+}
+
 /// REST client for one Sivryn instance.
 #[derive(Clone)]
 pub struct ApiClient {
@@ -61,8 +79,14 @@ impl ApiClient {
         if !(base.starts_with("https://") || base.starts_with("http://")) {
             return Err(ClientError::InvalidUrl(instance_url.to_owned()));
         }
-        let http =
-            reqwest::Client::builder().user_agent(concat!("sivryn-client/", env!("CARGO_PKG_VERSION"))).build()?;
+        if !is_secure_url(&base) {
+            return Err(ClientError::Insecure);
+        }
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("sivryn-client/", env!("CARGO_PKG_VERSION")))
+            // Not even a redirect may drop the encryption.
+            .https_only(base.starts_with("https://"))
+            .build()?;
         Ok(Self { http, base, token: None })
     }
 
@@ -195,16 +219,17 @@ impl ApiClient {
         self.get(&format!("/guilds/{guild}/members")).await
     }
 
-    pub async fn create_invite(&self, guild: GuildId) -> Result<String, ClientError> {
-        #[derive(serde::Deserialize)]
-        struct Invite {
-            code: String,
-        }
-        Ok(self.post::<_, Invite>(&format!("/guilds/{guild}/invites"), &()).await?.code)
+    /// A new invite: its code goes into the link, its password is sent separately.
+    pub async fn create_invite(&self, guild: GuildId) -> Result<InviteCreated, ClientError> {
+        self.post(&format!("/guilds/{guild}/invites"), &CreateInviteRequest::default()).await
     }
 
-    pub async fn accept_invite(&self, code: &str) -> Result<GuildWithChannels, ClientError> {
-        self.post(&format!("/invites/{code}"), &()).await
+    pub async fn accept_invite(&self, code: &str, password: &str) -> Result<GuildWithChannels, ClientError> {
+        self.post(&format!("/invites/{code}"), &AcceptInviteRequest { password: password.into() }).await
+    }
+
+    pub async fn gif_config(&self) -> Result<GifConfig, ClientError> {
+        self.get("/gifs").await
     }
 
     pub async fn create_channel(&self, guild: GuildId, req: &CreateChannelRequest) -> Result<Channel, ClientError> {
@@ -669,6 +694,20 @@ mod tests {
             }
         });
         format!("http://{addr}")
+    }
+
+    #[test]
+    fn plain_http_is_only_for_this_computer() {
+        for ok in
+            ["https://chat.example.com", "wss://x", "http://localhost:8080", "http://127.0.0.1", "ws://[::1]:7880"]
+        {
+            assert!(is_secure_url(ok), "{ok}");
+        }
+        for bad in ["http://chat.example.com", "ws://192.168.1.5:7880", "http://localhost.evil.example", "ftp://x", "x"]
+        {
+            assert!(!is_secure_url(bad), "{bad}");
+        }
+        assert!(matches!(ApiClient::new("http://chat.example.com"), Err(ClientError::Insecure)));
     }
 
     #[tokio::test]

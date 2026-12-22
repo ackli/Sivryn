@@ -479,6 +479,7 @@ fn MessageBody(channel: ChannelId, msg: ChatMessage) -> Element {
     };
     // A message that is only a GIF from GIPHY shows just the GIF.
     let gif = Some(content.body.trim()).filter(|b| crate::gifs::is_gif_link(b)).map(str::to_owned);
+    let gif_title = content.embeds.first().and_then(|e| e.title.clone()).unwrap_or_default();
     let gif_size = content.embeds.first().map(|e| (e.width, e.height)).unwrap_or_default();
     // So does a link that is only an image.
     let image_link =
@@ -523,7 +524,7 @@ fn MessageBody(channel: ChannelId, msg: ChatMessage) -> Element {
             }
         }
         for url in gif.clone() {
-            gif_picker::GifView { key: "{url}", url, width: gif_size.0, height: gif_size.1 }
+            gif_picker::GifView { key: "{url}", url, title: gif_title.clone(), width: gif_size.0, height: gif_size.1 }
         }
         for (i, embed) in content.embeds.iter().enumerate().filter(|_| gif.is_none()) {
             EmbedView { key: "{i}", embed: embed.clone() }
@@ -1263,6 +1264,90 @@ mod tests {
         assert!(doc.query_selector(".embed").unwrap().is_none());
         assert!(doc.query_selector(".msg-body").unwrap().is_none(), "the link itself isn't shown");
         assert_eq!(excerpt(state, &state.messages.peek()[&channel][0]), "GIF");
+
+        // Its star shows whether it is a favorite, and the picker lists it.
+        assert!(doc.query_selector(".gif-star").unwrap().is_some());
+        assert!(doc.query_selector(".gif-star.on").unwrap().is_none());
+        let gif = crate::gifs::Gif::from_link(url, "Cat", 480, 270).unwrap();
+        crate::gifs::toggle_favorite(&mut state.settings.write().favorite_gifs, &gif);
+        while doc.poll(None) {}
+        assert!(doc.query_selector(".gif-star.on").unwrap().is_some());
+    }
+
+    /// Clicks the middle of a node with the mouse.
+    fn click(doc: &mut dioxus_native::DioxusDocument, node: usize) {
+        use blitz_dom::Document;
+        use blitz_traits::events::{BlitzMouseButtonEvent, MouseEventButton, MouseEventButtons, UiEvent};
+
+        doc.resolve(0.0);
+        let node = doc.get_node(node).unwrap();
+        let size = node.final_layout.size;
+        let pos = node.absolute_position(size.width / 2.0, size.height / 2.0);
+        let event = |buttons| BlitzMouseButtonEvent {
+            x: pos.x,
+            y: pos.y,
+            button: MouseEventButton::Main,
+            buttons,
+            mods: Default::default(),
+        };
+        doc.handle_ui_event(UiEvent::MouseMove(event(MouseEventButtons::None)));
+        doc.handle_ui_event(UiEvent::MouseDown(event(MouseEventButtons::Primary)));
+        doc.handle_ui_event(UiEvent::MouseUp(event(MouseEventButtons::None)));
+        while doc.poll(None) {}
+        doc.resolve(0.0);
+    }
+
+    #[tokio::test]
+    async fn the_gif_picker_lists_favorites() {
+        use blitz_dom::Document;
+        use dioxus_native::DioxusDocument;
+
+        fn picker() -> Element {
+            let mut state = super::super::use_app_state(crate::settings::Settings::default);
+            use_context_provider(|| state);
+            use_hook(move || {
+                // Not real links: nothing is loaded in this test.
+                state.settings.write().favorite_gifs = (0..30)
+                    .map(|i| crate::gifs::Gif {
+                        id: format!("g{i}"),
+                        title: String::new(),
+                        preview: String::new(),
+                        url: String::new(),
+                        width: 200,
+                        height: 100,
+                    })
+                    .collect();
+            });
+            let channel = use_hook(ChannelId::new);
+            use_hook(move || gif_picker::open(state, channel));
+            rsx! {
+                style { {super::super::STYLE} }
+                div { class: "root theme-dark", gif_picker::GifPicker { channel } }
+            }
+        }
+
+        let mut doc = DioxusDocument::new(VirtualDom::new(picker), Default::default());
+        doc.initial_build();
+        doc.viewport_mut().window_size = (1024, 720);
+        let state = doc.vdom.in_scope(ScopeId::APP, consume_context::<AppState>);
+        while doc.poll(None) {}
+        assert_eq!(doc.query_selector_all(".gif-tile").unwrap().len(), 0);
+        let tab = doc.query_selector_all(".gif-tab").unwrap()[1];
+        click(&mut doc, tab);
+        assert_eq!(doc.query_selector_all(".gif-tile .gif-star.on").unwrap().len(), crate::gifs::PAGE);
+
+        // The star only takes the GIF off the list; it doesn't send it.
+        let star = doc.query_selector(".gif-star.on").unwrap().unwrap();
+        click(&mut doc, star);
+        assert_eq!(state.settings.peek().favorite_gifs.len(), 29);
+        assert_eq!(state.settings.peek().favorite_gifs[0].id, "g1");
+        assert!(state.picker.peek().is_some(), "sending closes the picker");
+
+        // The button for the rest is only there while there is a rest.
+        assert!(doc.query_selector(".gif-more").unwrap().is_some());
+        state.settings.clone().write().favorite_gifs.truncate(crate::gifs::PAGE);
+        while doc.poll(None) {}
+        assert!(doc.query_selector(".gif-more").unwrap().is_none());
     }
 
     #[tokio::test]

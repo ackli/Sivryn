@@ -1497,6 +1497,15 @@ h1, h2, h3 { margin: 0; }
 
 .gif-button { font-size: 0.72rem; font-weight: 800; }
 .gif-grid { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; flex-grow: 1; padding: 2px 12px 10px; overflow-y: auto; }
+.gif-tabs { display: flex; gap: 6px; padding: 0 12px 8px; }
+.gif-tab { display: flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 8px; color: var(--text-2); font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.gif-tab:hover { background: var(--bg-hover); }
+.gif-tab.active { background: var(--bg-active); color: var(--text); }
+.gif-more { width: 100%; }
+.gif-star { position: absolute; right: 6px; top: 6px; display: none; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: #000000a0; color: #ffffff; cursor: pointer; }
+.gif-star:hover { background: #000000d0; }
+.gif-star.on { display: flex; color: #f5b14c; }
+.gif-tile:hover .gif-star, .chat-image:hover .gif-star { display: flex; }
 .gif-tile { position: relative; border-radius: 8px; background: var(--bg-3); overflow: hidden; cursor: pointer; }
 .gif-note { display: flex; justify-content: center; width: 100%; padding: 24px 12px; text-align: center; }
 .gif-credit { padding: 6px 12px; border-top: 1px solid var(--border); background: var(--bg-2); color: var(--text-2); font-size: 0.72rem; font-weight: 700; text-align: right; }

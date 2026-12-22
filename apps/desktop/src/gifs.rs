@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use reqwest::Url;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sivryn_client_core::protocol::api::GifConfig;
 
 const SEARCH_URL: &str = "https://api.giphy.com/v1/gifs/search";
@@ -20,8 +20,9 @@ const MAX_BYTES: usize = 12 * 1024 * 1024;
 const MAX_QUERY: usize = 50;
 pub const PAGE: usize = 24;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Gif {
+    /// GIPHY's ID; the same GIF can have different links.
     pub id: String,
     pub title: String,
     /// Small version for the picker.
@@ -56,6 +57,32 @@ pub fn is_gif_link(text: &str) -> bool {
         && url.username().is_empty()
         && url.password().is_none()
         && url.path().to_ascii_lowercase().ends_with(".gif")
+}
+
+impl Gif {
+    /// A GIF from a message, which only has the link.
+    pub fn from_link(url: &str, title: &str, width: u32, height: u32) -> Option<Gif> {
+        if !is_gif_link(url) {
+            return None;
+        }
+        let parsed = Url::parse(url).ok()?;
+        let parts: Vec<&str> = parsed.path_segments()?.collect();
+        // `/media/[tracking/]ID/giphy.gif`; the file name picks the size.
+        let (id, preview) = match parts[..] {
+            ["media", .., id, file] if !id.is_empty() => (id.to_owned(), url.replace(file, "200w_d.gif")),
+            _ => (parsed.path().to_owned(), url.to_owned()),
+        };
+        Some(Gif { id, title: title.to_owned(), preview, url: url.to_owned(), width, height })
+    }
+}
+
+/// Adds a GIF to the favorites (newest first), or removes it.
+pub fn toggle_favorite(favorites: &mut Vec<Gif>, gif: &Gif) {
+    let before = favorites.len();
+    favorites.retain(|g| g.id != gif.id);
+    if favorites.len() == before {
+        favorites.insert(0, gif.clone());
+    }
 }
 
 fn http() -> &'static reqwest::Client {
@@ -182,6 +209,25 @@ mod tests {
         ] {
             assert!(!is_gif_link(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn favorites_recognize_a_gif_by_its_id() {
+        let link = "https://media3.giphy.com/media/v1.Y2lk/abc/giphy.gif?cid=1&rid=giphy.gif&ct=g";
+        let sent = Gif::from_link(link, "Cat", 480, 270).unwrap();
+        assert_eq!((sent.id.as_str(), sent.url.as_str()), ("abc", link));
+        assert_eq!(sent.preview, "https://media3.giphy.com/media/v1.Y2lk/abc/200w_d.gif?cid=1&rid=200w_d.gif&ct=g");
+        let found = Gif::from_link("https://media1.giphy.com/media/abc/200w.gif?cid=2", "", 0, 0).unwrap();
+        let other = Gif::from_link("https://i.giphy.com/xyz.gif", "", 0, 0).unwrap();
+        assert_eq!(other.preview, other.url);
+        assert!(Gif::from_link("https://evil.example/media/abc/giphy.gif", "", 0, 0).is_none());
+
+        let mut favorites = Vec::new();
+        toggle_favorite(&mut favorites, &sent);
+        toggle_favorite(&mut favorites, &other);
+        assert_eq!(favorites, [other.clone(), sent]);
+        toggle_favorite(&mut favorites, &found);
+        assert_eq!(favorites, [other]);
     }
 
     #[test]

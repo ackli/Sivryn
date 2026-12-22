@@ -126,6 +126,16 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("gif.title", "GIF senden", "Send a GIF"),
     ("gif.search", "GIPHY durchsuchen", "Search GIPHY"),
+    ("gif.trending", "Trends", "Trending"),
+    ("gif.favorites", "Favoriten", "Favorites"),
+    ("gif.favorite_add", "Zu Favoriten hinzufügen", "Add to favorites"),
+    ("gif.favorite_remove", "Aus Favoriten entfernen", "Remove from favorites"),
+    ("gif.more", "Mehr anzeigen", "Show more"),
+    (
+        "gif.no_favorites",
+        "Noch keine Favoriten. Klicke auf den Stern eines GIFs, um es hier zu speichern.",
+        "No favorites yet. Click the star on a GIF to keep it here.",
+    ),
     ("gif.none", "Keine GIFs gefunden.", "No GIFs found."),
     (
         "gif.off",

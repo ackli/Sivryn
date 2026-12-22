@@ -21,6 +21,8 @@ the notes of its GitHub release and of its update.
 ### Chat
 
 - GIF button with GIPHY search. Needs `SIVRYN_GIPHY_API_KEY` on the server.
+- Favorite GIFs: click the star on a GIF in the picker or in a message; they have their own tab.
+  They are kept on this computer.
 
 ### Self-hosting
 

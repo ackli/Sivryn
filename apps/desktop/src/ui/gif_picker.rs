@@ -51,6 +51,9 @@ pub fn GifPicker(channel: ChannelId) -> Element {
     let mut config = use_signal(|| None::<GifConfig>);
     let mut results = use_signal(|| Results::Loading);
     let mut running = use_signal(|| None::<Task>);
+    let mut favorites = use_signal(|| false);
+    // Every tile loads and plays a GIF: not all favorites at once.
+    let mut shown = use_signal(|| gifs::PAGE);
 
     // Typing again drops the search before it.
     let mut search = move |pause: bool| {
@@ -102,6 +105,7 @@ pub fn GifPicker(channel: ChannelId) -> Element {
                     placeholder: t("gif.search"),
                     oninput: move |e| {
                         query.set(e.value());
+                        favorites.set(false);
                         search(true);
                     },
                     onkeydown: move |e| {
@@ -111,7 +115,42 @@ pub fn GifPicker(channel: ChannelId) -> Element {
                     },
                 }
             }
-            div { class: "gif-grid",
+            div { class: "gif-tabs",
+                div {
+                    class: if *favorites.read() { "gif-tab" } else { "gif-tab active" },
+                    onclick: move |_| {
+                        favorites.set(false);
+                        if !query.peek().is_empty() {
+                            query.set(String::new());
+                            search(false);
+                        }
+                    },
+                    {t("gif.trending")}
+                }
+                div {
+                    class: if *favorites.read() { "gif-tab active" } else { "gif-tab" },
+                    onclick: move |_| {
+                        shown.set(gifs::PAGE);
+                        favorites.set(true);
+                    },
+                    Svg { icon: Icon::Star, size: 14 }
+                    {t("gif.favorites")}
+                }
+            }
+            if *favorites.read() {
+                div { class: "gif-grid",
+                    if state.settings.read().favorite_gifs.is_empty() {
+                        div { class: "gif-note muted", {t("gif.no_favorites")} }
+                    }
+                    for gif in state.settings.read().favorite_gifs.iter().take(*shown.read()).cloned() {
+                        GifTile { key: "{gif.id}", channel, gif }
+                    }
+                    if state.settings.read().favorite_gifs.len() > *shown.read() {
+                        button { class: "button gif-more", onclick: move |_| shown += gifs::PAGE, {t("gif.more")} }
+                    }
+                }
+            } else {
+                div { class: "gif-grid",
                 match results.read().clone() {
                     Results::Loading => rsx! { div { class: "gif-note", div { class: "spinner small" } } },
                     Results::Off => rsx! { div { class: "gif-note muted", {t("gif.off")} } },
@@ -122,6 +161,7 @@ pub fn GifPicker(channel: ChannelId) -> Element {
                             GifTile { key: "{gif.id}", channel, gif }
                         }
                     },
+                }
                 }
             }
             div { class: "gif-credit", "Powered by GIPHY" }
@@ -138,6 +178,7 @@ fn GifTile(channel: ChannelId, gif: Gif) -> Element {
     };
     let (frames, failed) = use_gif(gif.preview.clone(), TILE_WIDTH * 2, 480, true);
     let title = gif.title.clone();
+    let starred = gif.clone();
     rsx! {
         div {
             class: "gif-tile",
@@ -148,6 +189,26 @@ fn GifTile(channel: ChannelId, gif: Gif) -> Element {
                 super::chat_view::send_gif(state, channel, &gif);
             },
             GifCanvas { frames, failed }
+            GifStar { gif: starred }
+        }
+    }
+}
+
+/// Adds a GIF to the favorites or removes it.
+#[component]
+fn GifStar(gif: Gif) -> Element {
+    let state = use_context::<AppState>();
+    let on = state.settings.read().favorite_gifs.iter().any(|g| g.id == gif.id);
+    rsx! {
+        div {
+            class: if on { "gif-star on" } else { "gif-star" },
+            title: if on { t("gif.favorite_remove") } else { t("gif.favorite_add") },
+            onclick: move |e| {
+                // Not a click on the GIF, which would send or open it.
+                e.stop_propagation();
+                state.update_settings(|s| gifs::toggle_favorite(&mut s.favorite_gifs, &gif));
+            },
+            Svg { icon: Icon::Star, size: 16, filled: on }
         }
     }
 }
@@ -194,12 +255,13 @@ fn GifCanvas(frames: GifFrames, failed: Signal<bool>) -> Element {
 
 /// A GIF in a message. With loading turned off, it waits for a click.
 #[component]
-pub fn GifView(url: String, width: Option<u32>, height: Option<u32>) -> Element {
+pub fn GifView(url: String, title: String, width: Option<u32>, height: Option<u32>) -> Element {
     let state = use_context::<AppState>();
     let mut clicked = use_signal(|| false);
     let load = state.settings.read().load_gifs || *clicked.read();
     // Sizes come from the sender: keep them sane.
     let (w, h) = chat_size(width.unwrap_or(0).min(8192), height.unwrap_or(0).min(8192));
+    let starred = Gif::from_link(&url, &title, w, h);
     let (frames, failed) = use_gif(url.clone(), MAX_CHAT_WIDTH * 2, MAX_CHAT_HEIGHT * 2, load);
     rsx! {
         div {
@@ -214,6 +276,9 @@ pub fn GifView(url: String, width: Option<u32>, height: Option<u32>) -> Element 
                 div { class: "image-loading", Svg { icon: Icon::Image, size: 20 } span { {t("gif.click_to_load")} } }
             }
             div { class: "gif-mark", "GIPHY" }
+            if let Some(gif) = starred {
+                GifStar { gif }
+            }
         }
     }
 }

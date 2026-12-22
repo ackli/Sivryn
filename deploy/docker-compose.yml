@@ -33,6 +33,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+    networks: [edge, internal]
     # Reachable from the host for people running their own reverse proxy.
     ports:
       - "127.0.0.1:8080:8080"
@@ -47,6 +48,7 @@ services:
       POSTGRES_DB: sivryn
     volumes:
       - postgres:/var/lib/postgresql
+    networks: [internal]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sivryn -d sivryn"]
       interval: 5s
@@ -61,8 +63,11 @@ services:
       LIVEKIT_KEYS: "${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}"
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro
+    networks: [edge]
     ports:
       - "127.0.0.1:7880:7880"   # signaling, proxied by Caddy at /rtc
+      # Only these two are open to the internet. Media is always encrypted
+      # (DTLS-SRTP, plus end-to-end), and entering a room takes a signed token.
       - "7881:7881/tcp"         # media over TCP (fallback for UDP-hostile networks)
       - "7882:7882/udp"         # media over UDP, all participants on one port
 
@@ -72,6 +77,7 @@ services:
     restart: unless-stopped
     environment:
       SIVRYN_DOMAIN: ${SIVRYN_DOMAIN}
+    networks: [edge]
     ports:
       - "80:80"
       - "443:443"
@@ -87,6 +93,14 @@ services:
     image: nats:2-alpine
     profiles: ["nats"]
     restart: unless-stopped
+    networks: [internal]
+
+networks:
+  edge:
+  # The database (and NATS) can't be reached from LiveKit or Caddy, and have
+  # no way out to the internet.
+  internal:
+    internal: true
 
 volumes:
   postgres:

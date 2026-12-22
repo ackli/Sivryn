@@ -15,6 +15,7 @@ pub fn Login() -> Element {
     let mut username = use_signal(|| remembered.last_username.clone().unwrap_or_default());
     let password = use_signal(String::new);
     let mut invite_code = use_signal(String::new);
+    let mut invite_password = use_signal(String::new);
     let mut register = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
@@ -44,17 +45,19 @@ pub fn Login() -> Element {
             let (instance, username, password) = (instance.cloned(), username.cloned(), password.cloned());
             let code = invite_code.cloned();
             let code = Some(crate::links::code_from(&code)).filter(|c| !c.is_empty());
+            let secret = invite_password.cloned();
+            let used = code.map(|c| (c, secret.trim()));
             let registering = *register.peek();
-            let result = Session::login(instance.trim(), username.trim(), &password, registering, code).await;
+            let result = Session::login(instance.trim(), username.trim(), &password, registering, used).await;
             busy.set(false);
             match result {
                 Ok(session) => {
                     // Signing up with the link's code may have used it up.
                     let mut invite = state.invite;
-                    let used =
+                    let same =
                         invite.peek().as_ref().is_some_and(|p| registering && Some(p.invite.code.as_str()) == code);
-                    if used && let Some(p) = invite.write().as_mut() {
-                        p.signed_up = true;
+                    if same && let Some(p) = invite.write().as_mut() {
+                        p.password = Some(secret.trim().to_owned());
                     }
                     state.signed_in(session)
                 }
@@ -105,6 +108,20 @@ pub fn Login() -> Element {
                             value: "{invite_code}",
                             placeholder: t("login.invite_hint"),
                             oninput: move |e| invite_code.set(e.value()),
+                        }
+                    }
+                    div { class: "field",
+                        label { class: "field-label", {t("invite.password")} }
+                        input {
+                            class: "input",
+                            value: "{invite_password}",
+                            placeholder: t("invite.password_placeholder"),
+                            oninput: move |e| invite_password.set(e.value()),
+                            onkeydown: move |e| {
+                                if e.key() == Key::Enter {
+                                    submit();
+                                }
+                            },
                         }
                     }
                 }

@@ -36,6 +36,8 @@ pub struct Settings {
     pub member_list: bool,
     /// Attach previews of the first link to messages you send.
     pub link_previews: bool,
+    /// Load GIFs from GIPHY right away instead of after a click.
+    pub load_gifs: bool,
     /// Folded channel categories.
     pub collapsed_categories: std::collections::HashSet<CategoryId>,
     /// Ask before leaving one voice channel for another.
@@ -70,6 +72,7 @@ impl Default for Settings {
             muted_users: Default::default(),
             member_list: true,
             link_previews: true,
+            load_gifs: true,
             collapsed_categories: Default::default(),
             confirm_voice_switch: true,
             auto_update: true,

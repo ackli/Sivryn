@@ -71,12 +71,17 @@ pub async fn invite(State(state): State<AppState>, Path(code): Path<String>, hea
         "<p class=\"muted\">{invited}</p><h1>{title}</h1><p class=\"muted\">{details}</p>\
          <div class=\"actions\">{open}</div>\
          <p class=\"code\">{code_label} <span>{code}</span></p>\
+         <p class=\"muted small\">{password_hint}</p>\
          <hr><p class=\"muted small\">{missing}</p>{download}",
         invited = lang.pick("Du wurdest eingeladen zu", "You've been invited to"),
         title = escape(&title),
         details = escape(&details),
         code_label = lang.pick("Einladungscode:", "Invite code:"),
         code = escape(&code),
+        password_hint = lang.pick(
+            "Du brauchst auch das Einladungspasswort. Frag die Person danach, die dich eingeladen hat.",
+            "You also need the invite password. Ask the person who invited you for it.",
+        ),
         missing = lang.pick("Noch kein Sivryn?", "Don't have Sivryn yet?"),
         download = download_block(lang, download.as_ref(), false),
     );

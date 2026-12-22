@@ -9,6 +9,7 @@ mod chat;
 mod diagnostics;
 mod emoji;
 mod files;
+mod gifs;
 mod history;
 mod hotkeys;
 mod i18n;

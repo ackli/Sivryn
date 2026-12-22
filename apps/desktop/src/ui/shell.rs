@@ -478,14 +478,19 @@ fn ConfirmModeration(guild: GuildId, user: UserId, ban: bool) -> Element {
 #[component]
 fn InviteDialog() -> Element {
     let mut state = use_context::<AppState>();
-    let mut invite = use_signal(|| None::<String>);
+    // The link, the password and what else to know about the invite.
+    let mut invite = use_signal(|| None::<(String, String, String)>);
     let error = use_signal(|| None::<String>);
     // Create the invite as soon as the dialog opens.
     use_hook(move || {
         let (Some(s), Some(guild)) = (state.session.cloned(), *state.guild.peek()) else { return };
         spawn(async move {
             match s.api.create_invite(guild).await {
-                Ok(code) => invite.set(Some(crate::links::invite_url(s.api.base_url(), &code))),
+                Ok(i) => {
+                    let until = i.expires_at.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M");
+                    let limits = format!("{} {until} · {} {}", t("invite.valid_until"), t("invite.uses"), i.max_uses);
+                    invite.set(Some((crate::links::invite_url(s.api.base_url(), &i.code), i.password, limits)));
+                }
                 Err(e) => super::widgets::set_if_alive(error, Some(e.to_string())),
             }
         });
@@ -498,28 +503,43 @@ fn InviteDialog() -> Element {
                     IconButton { icon: Icon::X, size: 18, onclick: move |_| state.modal.set(None) }
                 }
                 p { class: "muted", {t("invite.hint")} }
-                div { class: "invite-code",
-                    match invite.read().clone() {
-                        Some(code) => rsx! {
-                            span { class: "code", "{code}" }
-                            button {
-                                class: "button",
-                                onclick: move |_| {
-                                    super::menu::copy_to_clipboard(&code);
-                                    state.toast(t("toast.copied"), false);
-                                },
-                                Svg { icon: Icon::Copy, size: 16 }
-                                {t("invite.copy")}
-                            }
-                        },
-                        None => rsx! { span { class: "muted", {t("common.wait")} } },
-                    }
+                match invite.read().clone() {
+                    Some((link, password, limits)) => rsx! {
+                        CopyField { label: t("invite.link"), value: link }
+                        CopyField { label: t("invite.password"), value: password }
+                        p { class: "muted small", {t("invite.password_hint")} }
+                        p { class: "muted small", "{limits}" }
+                    },
+                    None if error.read().is_none() => rsx! { div { class: "invite-code", span { class: "muted", {t("common.wait")} } } },
+                    None => rsx! {},
                 }
                 if let Some(err) = error.read().as_ref() {
                     div { class: "form-error", "{err}" }
                 }
                 div { class: "dialog-actions",
                     button { class: "button primary", onclick: move |_| state.modal.set(None), {t("common.done")} }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn CopyField(label: &'static str, value: String) -> Element {
+    let state = use_context::<AppState>();
+    rsx! {
+        div { class: "field",
+            label { class: "field-label", "{label}" }
+            div { class: "invite-code",
+                span { class: "code", "{value}" }
+                button {
+                    class: "button",
+                    onclick: move |_| {
+                        super::menu::copy_to_clipboard(&value);
+                        state.toast(t("toast.copied"), false);
+                    },
+                    Svg { icon: Icon::Copy, size: 16 }
+                    {t("invite.copy")}
                 }
             }
         }
@@ -540,7 +560,17 @@ pub fn open_joined_guild(mut state: AppState, g: GuildWithChannels) {
 #[component]
 fn GuildDialog(modal: Modal) -> Element {
     let mut state = use_context::<AppState>();
-    let mut text = use_signal(String::new);
+    let joining = modal == Modal::JoinGuild;
+    // Opened by an invite link: only the password is missing.
+    let mut text = use_signal(move || {
+        let mut pending = state.invite;
+        let link = pending.peek().as_ref().map(|p| crate::links::invite_url(&p.invite.instance, &p.invite.code));
+        if joining && link.is_some() {
+            pending.set(None);
+        }
+        link.filter(|_| joining).unwrap_or_default()
+    });
+    let mut password = use_signal(String::new);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
 
@@ -557,6 +587,18 @@ fn GuildDialog(modal: Modal) -> Element {
         if value.is_empty() || *busy.read() {
             return;
         }
+        let secret = password.read().trim().to_owned();
+        if joining {
+            // Another instance must not get to see this one's password.
+            if let Some(invite) = crate::links::parse_web(&value).filter(|i| !i.is_for(s.api.base_url())) {
+                state.invite.set(Some(super::invites::PendingInvite { invite, password: None }));
+                state.modal.set(Some(Modal::ForeignInvite));
+                return;
+            }
+            if secret.is_empty() {
+                return;
+            }
+        }
         busy.set(true);
         error.set(None);
         spawn(async move {
@@ -564,7 +606,7 @@ fn GuildDialog(modal: Modal) -> Element {
                 Modal::CreateGuild => {
                     s.api.create_guild(&value, t("channels.default_text"), t("channels.default_voice")).await
                 }
-                _ => s.api.accept_invite(crate::links::code_from(&value)).await,
+                _ => s.api.accept_invite(crate::links::code_from(&value), &secret).await,
             };
             super::widgets::set_if_alive(busy, false);
             match result {
@@ -598,6 +640,21 @@ fn GuildDialog(modal: Modal) -> Element {
                             state.modal.set(None);
                         }
                     },
+                }
+                if joining {
+                    input {
+                        class: "input",
+                        value: "{password}",
+                        placeholder: "{t(\"invite.password\")}",
+                        oninput: move |e| password.set(e.value()),
+                        onkeydown: move |e| {
+                            if e.key() == Key::Enter {
+                                confirm();
+                            } else if e.key() == Key::Escape {
+                                state.modal.set(None);
+                            }
+                        },
+                    }
                 }
                 if let Some(err) = error.read().as_ref() {
                     div { class: "form-error", "{err}" }

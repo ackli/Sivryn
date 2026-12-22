@@ -38,6 +38,7 @@ mod desktop;
 mod dnd;
 mod emoji_picker;
 mod fullscreen;
+mod gif_picker;
 mod guild_settings;
 mod home;
 pub mod icons;
@@ -854,7 +855,9 @@ impl AppState {
             None => author,
         };
         let attachments = record.content.as_ref().map(|c| c.attachments.len()).unwrap_or(0);
-        let text = if !body.is_empty() {
+        let text = if crate::gifs::is_gif_link(&body) {
+            "GIF".to_owned()
+        } else if !body.is_empty() {
             crate::mentions::plain(&body, |t| self.mention_label(guild, t)).chars().take(200).collect::<String>()
         } else if attachments > 0 {
             format!("📎 {attachments} {}", t("notify.files"))
@@ -946,9 +949,8 @@ impl AppState {
                 self.on_message_deleted(channel_id, message_id);
             }
             Event::MlsCommit { channel_id, commit, .. } => {
-                if let Some(epoch) = chat::apply_commit(s, channel_id, &commit) {
-                    self.on_epoch_change(s, channel_id, epoch);
-                }
+                // A call in this channel notices the new key itself (see `call`).
+                chat::apply_commit(s, channel_id, &commit);
             }
             Event::MlsWelcome { .. } => match chat::accept_welcomes(s).await {
                 Ok(joined) => {
@@ -1097,15 +1099,6 @@ impl AppState {
                 tracing::warn!(error = %e, "could not change the voice bitrate");
             }
             *call.call.borrow_mut() = Some(vc);
-        }
-    }
-
-    /// A new MLS epoch means a new media key for E2EE calls.
-    fn on_epoch_change(&self, s: &Session, channel: ChannelId, epoch: u64) {
-        let call = self.call.read();
-        let Some(call) = call.as_ref().filter(|c| c.channel == channel && c.join.e2ee) else { return };
-        if let (Ok(key), Some(vc)) = (s.mls.borrow().media_key(channel), call.call.borrow().as_ref()) {
-            vc.update_media_key(key, epoch);
         }
     }
 
@@ -1535,8 +1528,10 @@ pub fn App() -> Element {
             if state.ringing.read().is_some() {
                 call::IncomingCall {}
             }
-            if state.picker.read().is_some() {
-                emoji_picker::EmojiPicker {}
+            match *state.picker.read() {
+                Some(emoji_picker::PickerTarget::Gif(channel)) => rsx! { gif_picker::GifPicker { channel } },
+                Some(_) => rsx! { emoji_picker::EmojiPicker {} },
+                None => rsx! {},
             }
             if state.menu.read().is_some() {
                 menu::ContextMenuView {}

@@ -4,7 +4,6 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use serde::Serialize;
 use sivryn_protocol::api::{
     Ban, BanRequest, CategoryRequest, CreateChannelRequest, CreateGuildRequest, GuildMember, GuildWithChannels,
     UpdateChannelRequest, UpdateGuildRequest, UpdateMemberRequest, UploadedFile,
@@ -12,11 +11,11 @@ use sivryn_protocol::api::{
 use sivryn_protocol::gateway::{Audience, Event};
 use sivryn_protocol::model::{AFK_TIMEOUTS, AUDIO_BITRATES, Category, Channel, ChannelKind, Guild, NotifyLevel, User};
 use sivryn_protocol::permissions::Permissions;
-use sivryn_protocol::{CategoryId, ChannelId, FileId, GuildId, InviteId, RoleId, UserId};
+use sivryn_protocol::{CategoryId, ChannelId, FileId, GuildId, RoleId, UserId};
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::auth::{AuthUser, random_token};
+use crate::auth::AuthUser;
 use crate::db::{self, CategoryRow, ChannelRow, GuildRow};
 use crate::error::{ApiError, ApiResult};
 
@@ -31,7 +30,7 @@ fn validate_name(name: &str) -> ApiResult<String> {
 
 /// A guild as one member sees it: the channels and categories they can see
 /// (with their overwrites), roles, their permissions and their own settings.
-async fn guild_for(state: &AppState, guild: Guild, user: UserId) -> ApiResult<GuildWithChannels> {
+pub(super) async fn guild_for(state: &AppState, guild: Guild, user: UserId) -> ApiResult<GuildWithChannels> {
     let (nick, level): (Option<String>, String) =
         sqlx::query_as("SELECT nick, notify_level FROM guild_members WHERE guild_id = $1 AND user_id = $2")
             .bind(guild.id.0)
@@ -245,7 +244,7 @@ pub async fn create(
             .await?;
         let channel_name = if kind == ChannelKind::Text { "general" } else { "Voice" };
         sqlx::query(
-            "INSERT INTO channels (id, guild_id, name, kind, position, category_id) VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO channels (id, guild_id, name, kind, position, category_id, e2ee) VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(ChannelId::new().0)
         .bind(guild_id.0)
@@ -253,6 +252,7 @@ pub async fn create(
         .bind(kind.as_str())
         .bind(position as i32)
         .bind(category.0)
+        .bind(kind == ChannelKind::Voice)
         .execute(&mut *tx)
         .await?;
     }
@@ -414,7 +414,8 @@ pub async fn create_channel(
     .bind(guild_id.0)
     .bind(name)
     .bind(req.kind.as_str())
-    .bind(req.e2ee)
+    // Calls are always end-to-end encrypted.
+    .bind(req.e2ee || req.kind == ChannelKind::Voice)
     .bind(req.category_id.map(|c| c.0))
     .fetch_one(&state.db)
     .await?;
@@ -422,72 +423,6 @@ pub async fn create_channel(
     let channel: Channel = row.into();
     state.events.publish(Audience::Guild(guild_id), Event::ChannelCreate { channel: channel.clone() });
     Ok((StatusCode::CREATED, Json(channel)))
-}
-
-#[derive(Serialize)]
-pub struct GuildInvite {
-    pub code: String,
-}
-
-pub async fn create_invite(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Path(guild_id): Path<GuildId>,
-) -> ApiResult<Json<GuildInvite>> {
-    db::require(&state.db, guild_id, auth.id, Permissions::CREATE_INVITE).await?;
-    let code = random_token()[..10].to_owned();
-    sqlx::query("INSERT INTO invites (id, code, guild_id, created_by) VALUES ($1, $2, $3, $4)")
-        .bind(InviteId::new().0)
-        .bind(&code)
-        .bind(guild_id.0)
-        .bind(auth.id.0)
-        .execute(&state.db)
-        .await?;
-    Ok(Json(GuildInvite { code }))
-}
-
-pub async fn accept_invite(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Path(code): Path<String>,
-) -> ApiResult<Json<GuildWithChannels>> {
-    let mut tx = state.db.begin().await?;
-    let guild_id: Option<(Uuid,)> = sqlx::query_as(
-        "UPDATE invites SET uses = uses + 1
-         WHERE code = $1 AND guild_id IS NOT NULL
-           AND (max_uses IS NULL OR uses < max_uses)
-           AND (expires_at IS NULL OR expires_at > now())
-         RETURNING guild_id",
-    )
-    .bind(&code)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let guild_id = GuildId(guild_id.ok_or(ApiError::NotFound)?.0);
-
-    let (banned,): (bool,) =
-        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM guild_bans WHERE guild_id = $1 AND user_id = $2)")
-            .bind(guild_id.0)
-            .bind(auth.id.0)
-            .fetch_one(&mut *tx)
-            .await?;
-    if banned {
-        return Err(ApiError::Forbidden);
-    }
-
-    let inserted = sqlx::query("INSERT INTO guild_members (guild_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-        .bind(guild_id.0)
-        .bind(auth.id.0)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-
-    if inserted.rows_affected() > 0 {
-        let user = db::user(&state.db, auth.id).await?;
-        state.events.publish(Audience::Guild(guild_id), Event::MemberJoin { guild_id, user: user.into() });
-    }
-
-    let guild = db::guild(&state.db, guild_id).await?;
-    Ok(Json(guild_for(&state, guild, auth.id).await?))
 }
 
 /// Changes the name, AFK settings or voice bitrate (`MANAGE_GUILD`).

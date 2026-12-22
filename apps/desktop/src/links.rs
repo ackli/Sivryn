@@ -44,7 +44,7 @@ pub fn parse(link: &str) -> Option<Invite> {
         return None;
     }
     // Local test instances run without TLS.
-    let local = host.starts_with("localhost") || host.starts_with("127.") || host.starts_with("[::1]");
+    let local = sivryn_client_core::is_secure_url(&format!("http://{host}"));
     let scheme = if local { "http" } else { "https" };
     Some(Invite { instance: format!("{scheme}://{host}"), code: code.to_owned() })
 }
@@ -54,6 +54,13 @@ pub fn parse(link: &str) -> Option<Invite> {
 pub fn code_from(text: &str) -> &str {
     let text = text.trim().trim_end_matches('/');
     if text.contains("://") { text.rsplit('/').next().unwrap_or(text) } else { text }
+}
+
+/// The invite a pasted web link leads to.
+pub fn parse_web(text: &str) -> Option<Invite> {
+    let (scheme, rest) = text.trim().split_once("://")?;
+    let host = rest.split('/').next().filter(|h| !h.is_empty() && matches!(scheme, "http" | "https"))?;
+    Some(Invite { instance: format!("{scheme}://{host}"), code: code_from(text).to_owned() })
 }
 
 /// The link to share for `code` on the instance at `base_url`.
@@ -164,6 +171,11 @@ mod tests {
         assert_eq!(invite.instance, "https://chat.sivryn.com");
         assert_eq!(invite.code, "DSvyu9HY4Y");
         assert_eq!(parse("sivryn://join/localhost:8080/ab-c_d/").unwrap().instance, "http://localhost:8080");
+        // Only this computer goes without TLS, not names that look like it.
+        assert_eq!(parse("sivryn://join/localhost.evil.com/ab").unwrap().instance, "https://localhost.evil.com");
+        let pasted = parse_web(" https://chat.sivryn.com/DSvyu9HY4Y ").unwrap();
+        assert_eq!((pasted.instance.as_str(), pasted.code.as_str()), ("https://chat.sivryn.com", "DSvyu9HY4Y"));
+        assert!(parse_web("DSvyu9HY4Y").is_none());
         assert!(parse("sivryn://join/chat.sivryn.com").is_none());
         assert!(parse("sivryn://join/chat.sivryn.com/a/b").is_none());
         assert!(parse("sivryn://join/evil\".com/x").is_none());

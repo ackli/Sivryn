@@ -64,16 +64,33 @@ version. Back up and migrate the database before changing the major version.
 
 The domain itself shows a small page with a download of the newest desktop client (looked up
 on GitHub; `SIVRYN_DOWNLOAD_REPO` names another repository, empty hides the button). Invites
-are shared as links, `https://your.domain/CODE`: the page opens the installed app at the invite
+are shared as links, `https://your.domain/CODE`, plus a generated password that is sent
+separately; the link alone lets nobody in. They run out after 7 days or 10 uses. The page opens the installed app at the invite
 (`sivryn://`) and offers the download to everyone else.
 
 Files sent in chats are stored encrypted on the `files` volume (only ciphertext; the keys
 travel inside the encrypted messages). `SIVRYN_MAX_UPLOAD_MB` limits the size per file
 (default 100).
 
+For the GIF button, set `SIVRYN_GIPHY_API_KEY` to a free key from
+[GIPHY](https://developers.giphy.com). GIFs are sent as links and loaded from GIPHY by each
+client, which GIPHY requires; everyone can turn off automatic loading under privacy.
+
 If you already run a reverse proxy, remove `caddy` from `COMPOSE_PROFILES` and proxy
-`/rtc*` and `/twirp*` to `127.0.0.1:7880` (LiveKit) and everything else to
-`127.0.0.1:8080` (Sivryn).
+`/rtc*` to `127.0.0.1:7880` (LiveKit) and everything else to `127.0.0.1:8080` (Sivryn).
+Don't expose `/twirp*`, LiveKit's admin API. The proxy has to add the client's address to
+`X-Forwarded-For`: failed sign-ins and invite attempts are limited per address.
+
+### What is reachable from outside
+
+| Port | What | Protected by |
+|---|---|---|
+| `443/tcp+udp` (`80` redirects) | API, gateway, call signaling | TLS, session or call token |
+| `7881/tcp`, `7882/udp` | Call media | DTLS-SRTP and end-to-end encryption, signed 2-minute token to enter |
+
+PostgreSQL, LiveKit's admin API and NATS stay on internal networks. The desktop client refuses
+unencrypted addresses except on its own computer. The first account becomes admin: register it
+right after the first start, before sharing the address.
 
 ### Coolify
 

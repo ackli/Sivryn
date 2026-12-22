@@ -232,6 +232,10 @@ fn file_name(url: &str) -> String {
 
 /// Builds the preview for a link, or `None` if the page has nothing to show.
 pub async fn build(s: &Session, channel: ChannelId, url: &str) -> Option<Embed> {
+    // Shown straight from GIPHY; its terms don't allow uploading a copy.
+    if crate::gifs::is_gif_link(url) {
+        return None;
+    }
     let (content_type, body) = fetch_limited(url).await?;
     if content_type.starts_with("image/") {
         let image = upload_image(s, channel, body, &file_name(url)).await?;
@@ -242,6 +246,8 @@ pub async fn build(s: &Session, channel: ChannelId, url: &str) -> Option<Embed> 
             site_name: None,
             image: Some(image),
             image_only: true,
+            width: None,
+            height: None,
         });
     }
     if !content_type.contains("html") {
@@ -272,6 +278,8 @@ pub async fn build(s: &Session, channel: ChannelId, url: &str) -> Option<Embed> 
         site_name: site_name.map(|n| clip(n, 80)),
         image,
         image_only: false,
+        width: None,
+        height: None,
     })
 }
 

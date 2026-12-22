@@ -1495,6 +1495,13 @@ h1, h2, h3 { margin: 0; }
 .emoji-group:hover { opacity: 1; background: var(--bg-hover); }
 .emoji-group.active { opacity: 1; background: var(--bg-active); }
 
+.gif-button { font-size: 0.72rem; font-weight: 800; }
+.gif-grid { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; flex-grow: 1; padding: 2px 12px 10px; overflow-y: auto; }
+.gif-tile { position: relative; border-radius: 8px; background: var(--bg-3); overflow: hidden; cursor: pointer; }
+.gif-note { display: flex; justify-content: center; width: 100%; padding: 24px 12px; text-align: center; }
+.gif-credit { padding: 6px 12px; border-top: 1px solid var(--border); background: var(--bg-2); color: var(--text-2); font-size: 0.72rem; font-weight: 700; text-align: right; }
+.gif-mark { position: absolute; left: 6px; bottom: 6px; padding: 1px 5px; border-radius: 4px; background: #000000a0; color: #ffffff; font-size: 0.62rem; font-weight: 700; }
+
 /* --- Profile, lists, settings extras ------------------------------------------------- */
 
 .dialog.profile { position: relative; width: 400px; padding: 0 20px 20px; gap: 6px; }

@@ -3,7 +3,7 @@
 use chrono::{DateTime, Local, TimeZone};
 use dioxus_native::prelude::dioxus_core::spawn_forever;
 use dioxus_native::prelude::*;
-use sivryn_client_core::protocol::model::{ChannelKind, MessageContent, MessageKind};
+use sivryn_client_core::protocol::model::{ChannelKind, Embed, MessageContent, MessageKind};
 use sivryn_client_core::protocol::{ChannelId, MessageId, UserId};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::icons::{Icon, Svg};
 use super::media::{AttachmentView, EmbedView};
 use super::widgets::{Avatar, IconButton};
-use super::{AppState, Modal, call, emoji_picker, members, menu};
+use super::{AppState, Modal, call, emoji_picker, gif_picker, members, menu};
 use crate::chat;
 use crate::emoji;
 use crate::files::{self, PendingFile};
@@ -222,6 +222,9 @@ fn reply_preview(state: AppState, list: &[ChatMessage], msg: &ChatMessage) -> Op
 
 fn excerpt(state: AppState, m: &ChatMessage) -> String {
     let Some(content) = &m.content else { return t("chat.locked").into() };
+    if crate::gifs::is_gif_link(content.body.trim()) {
+        return "GIF".into();
+    }
     // Excerpts are shown in the open channel.
     let guild = state.channel.peek().and_then(|c| state.guild_of(c));
     let body: String =
@@ -474,9 +477,13 @@ fn MessageBody(channel: ChannelId, msg: ChatMessage) -> Element {
     let Some(content) = msg.content.clone() else {
         return rsx! { div { class: "msg-body locked", {t("chat.locked")} } };
     };
-    // A link that is only an image shows just the image.
-    let hide_text =
+    // A message that is only a GIF from GIPHY shows just the GIF.
+    let gif = Some(content.body.trim()).filter(|b| crate::gifs::is_gif_link(b)).map(str::to_owned);
+    let gif_size = content.embeds.first().map(|e| (e.width, e.height)).unwrap_or_default();
+    // So does a link that is only an image.
+    let image_link =
         content.embeds.len() == 1 && content.embeds[0].image_only && content.body.trim() == content.embeds[0].url;
+    let hide_text = image_link || gif.is_some();
     let jumbo = is_emoji_only(&content.body);
     let me = state.me();
 
@@ -515,7 +522,10 @@ fn MessageBody(channel: ChannelId, msg: ChatMessage) -> Element {
                 }
             }
         }
-        for (i, embed) in content.embeds.iter().enumerate() {
+        for url in gif.clone() {
+            gif_picker::GifView { key: "{url}", url, width: gif_size.0, height: gif_size.1 }
+        }
+        for (i, embed) in content.embeds.iter().enumerate().filter(|_| gif.is_none()) {
             EmbedView { key: "{i}", embed: embed.clone() }
         }
         if !badges.is_empty() {
@@ -762,6 +772,32 @@ fn send(mut state: AppState, channel: ChannelId) {
             Err(e) => state.report(Err(e)),
         }
     });
+}
+
+/// Sends a GIF from the picker right away, as a reply if one was started. What
+/// is in the message box stays there.
+pub fn send_gif(mut state: AppState, channel: ChannelId, gif: &crate::gifs::Gif) {
+    let Some(s) = state.session.cloned() else { return };
+    let reply_to = state.composer.write().entry(channel).or_default().reply_to.take();
+    let embed = Embed {
+        url: gif.url.clone(),
+        title: Some(gif.title.clone()).filter(|t| !t.is_empty()),
+        description: None,
+        site_name: Some("GIPHY".into()),
+        image: None,
+        // Clients from before GIFs show the link and this title.
+        image_only: false,
+        width: Some(gif.width),
+        height: Some(gif.height),
+    };
+    let content = MessageContent { body: gif.url.clone(), reply_to, embeds: vec![embed], ..Default::default() };
+    spawn_forever(async move {
+        match chat::send(&s, channel, content, MessageKind::Message, None).await {
+            Ok(record) => state.on_new_records(&s, channel, vec![record], Delivery::Live),
+            Err(e) => state.report(Err(e)),
+        }
+    });
+    focus_composer(channel);
 }
 
 /// The last message I can edit, for the Up key.
@@ -1073,6 +1109,7 @@ fn ComposerView(channel: ChannelId, name: String, kind: ChannelKind) -> Element 
                         },
                     }
                 }
+                div { class: "composer-button gif-button", title: t("gif.title"), onclick: move |_| gif_picker::open(state, channel), "GIF" }
                 div { class: "composer-button", title: t("emoji.title"), onclick: move |_| emoji_picker::open_for_composer(state, channel),
                     Svg { icon: Icon::Smile, size: 20 }
                 }
@@ -1189,6 +1226,43 @@ mod tests {
         let state = doc.vdom.in_scope(ScopeId::APP, consume_context::<AppState>);
         let channel = state.channel.peek().unwrap();
         (doc, state, channel)
+    }
+
+    #[tokio::test]
+    async fn a_gif_waits_for_a_click_when_loading_is_off_and_hides_its_link() {
+        use crate::messages::Record;
+        use blitz_dom::Document;
+
+        let (mut doc, mut state, channel) = test_chat();
+        state.settings.write().load_gifs = false;
+        let url = "https://media1.giphy.com/media/a/giphy.gif?cid=x";
+        let embed = Embed {
+            url: url.into(),
+            title: Some("Cat".into()),
+            description: None,
+            site_name: None,
+            image: None,
+            image_only: false,
+            width: Some(480),
+            height: Some(270),
+        };
+        let content = MessageContent { body: url.into(), embeds: vec![embed], ..Default::default() };
+        let record = Record {
+            id: MessageId::new(),
+            author: UserId::new(),
+            created_at: 0,
+            kind: MessageKind::Message,
+            target: None,
+            content: Some(content),
+        };
+        state.messages.write().insert(channel, fold(&[record]));
+        while doc.poll(None) {}
+        doc.resolve(0.0);
+        let gif = doc.query_selector(".chat-image").unwrap().expect("the GIF's box");
+        assert!(doc.get_node(gif).unwrap().text_content().contains(t("gif.click_to_load")));
+        assert!(doc.query_selector(".embed").unwrap().is_none());
+        assert!(doc.query_selector(".msg-body").unwrap().is_none(), "the link itself isn't shown");
+        assert_eq!(excerpt(state, &state.messages.peek()[&channel][0]), "GIF");
     }
 
     #[tokio::test]

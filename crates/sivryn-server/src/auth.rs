@@ -30,6 +30,20 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
     Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok()
 }
 
+/// Checks a sign-in. An unknown name takes as long as a wrong password, so the
+/// time an answer takes doesn't tell which names exist.
+pub fn verify_login(password: &str, stored: Option<&str>) -> bool {
+    static NOBODY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    match stored {
+        Some(stored) => verify_password(password, stored),
+        None => {
+            let nobody = NOBODY.get_or_init(|| hash_password(&random_token()).unwrap_or_default());
+            verify_password(password, nobody);
+            false
+        }
+    }
+}
+
 /// Generates a random URL-safe token with 256 bits of entropy.
 pub fn random_token() -> String {
     let bytes: [u8; 32] = rand::rng().random();
@@ -98,6 +112,8 @@ mod tests {
         let hash = hash_password("correct horse").unwrap();
         assert!(verify_password("correct horse", &hash));
         assert!(!verify_password("battery staple", &hash));
+        assert!(verify_login("correct horse", Some(&hash)));
+        assert!(!verify_login("correct horse", None));
     }
 
     #[test]

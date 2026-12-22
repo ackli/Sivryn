@@ -35,7 +35,8 @@ async fn create_guild(app: &TestApp, owner: &TestUser, name: &str) -> GuildWithC
 async fn join_guild(app: &TestApp, owner: &TestUser, member: &TestUser, guild: &GuildWithChannels) {
     let invite: Value = app.post_ok(&format!("/guilds/{}/invites", guild.guild.id), &owner.token, json!(null)).await;
     let code = invite["code"].as_str().unwrap();
-    let _: GuildWithChannels = app.post_ok(&format!("/invites/{code}"), &member.token, json!(null)).await;
+    let _: GuildWithChannels =
+        app.post_ok(&format!("/invites/{code}"), &member.token, json!({ "password": invite["password"] })).await;
 }
 
 async fn register_device(app: &TestApp, user: &TestUser, key_packages: Vec<String>) -> DeviceId {
@@ -58,17 +59,20 @@ async fn first_user_is_admin_and_registration_is_invite_only() {
 
     // Second account: rejected without or with a wrong code.
     assert_eq!(app.try_register("bob", None).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(app.try_register("bob", Some("nope")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(app.try_register("bob", Some(("nope", "nope"))).await.0, StatusCode::FORBIDDEN);
 
     // Only admins can create instance invites.
     let invite: Value = app.post_ok("/instance/invites", &admin.token, json!(null)).await;
     let code = invite["code"].as_str().unwrap().to_owned();
-    let (status, json) = app.try_register("bob", Some(&code)).await;
+    let password = invite["password"].as_str().unwrap().to_owned();
+    // The code from the link isn't enough, and a wrong try doesn't use it up.
+    assert_eq!(app.try_register("bob", Some((&code, ""))).await.1["error"], "invalid_invite");
+    let (status, json) = app.try_register("bob", Some((&code, &password))).await;
     assert_eq!(status, StatusCode::CREATED, "{json}");
     let bob: User = serde_json::from_value(json["user"].clone()).unwrap();
 
     // Instance invites are single use.
-    assert_eq!(app.try_register("carol", Some(&code)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(app.try_register("carol", Some((&code, &password))).await.0, StatusCode::FORBIDDEN);
 
     let body = json!({ "username": "bob", "password": common::PASSWORD });
     let (status, json) = app.request(reqwest::Method::POST, "/auth/login", None, Some(&body)).await;
@@ -77,13 +81,14 @@ async fn first_user_is_admin_and_registration_is_invite_only() {
 
     // Clear reasons: no code at all versus a wrong one.
     assert_eq!(app.try_register("dave", None).await.1["error"], "invite_required");
-    assert_eq!(app.try_register("dave", Some("nope")).await.1["error"], "invalid_invite");
+    assert_eq!(app.try_register("dave", Some(("nope", "nope"))).await.1["error"], "invalid_invite");
 
     // A server invite lets someone register too, and they join that server.
     let guild = create_guild(&app, &admin, "Lobby").await;
     let invite: Value = app.post_ok(&format!("/guilds/{}/invites", guild.guild.id), &admin.token, json!(null)).await;
     let guild_code = invite["code"].as_str().unwrap().to_owned();
-    let (status, json) = app.try_register("erin", Some(&format!(" {guild_code} "))).await;
+    let (status, json) =
+        app.try_register("erin", Some((&format!(" {guild_code} "), invite["password"].as_str().unwrap()))).await;
     assert_eq!(status, StatusCode::CREATED, "{json}");
     let erin: User = serde_json::from_value(json["user"].clone()).unwrap();
     let members: Vec<GuildMember> = app.get_ok(&format!("/guilds/{}/members", guild.guild.id), &admin.token).await;
@@ -390,7 +395,7 @@ async fn voice_join_issues_scoped_livekit_token() {
         app.post_ok(&format!("/channels/{voice}/voice/join"), &alice.token, json!(null)).await;
     assert_eq!(join.livekit_url, "wss://livekit.test");
     assert_eq!(join.screen_share.max_height, 1440);
-    assert!(!join.e2ee);
+    assert!(join.e2ee);
 
     let payload = join.token.split('.').nth(1).expect("JWT payload");
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
@@ -595,5 +600,75 @@ async fn servers_keep_the_order_their_member_gave_them() {
     // Bob's list is his own.
     assert_eq!(names(app.get_ok("/guilds", &bob.token).await), vec![theirs]);
 
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn invites_need_their_password_and_run_out() {
+    let Some(app) = TestApp::spawn(RegistrationMode::Open).await else { return };
+    let alice = app.register("alice").await;
+    let bob = app.register("bob").await;
+    let carol = app.register("carol").await;
+    let guild = create_guild(&app, &alice, "Lobby").await;
+    assert!(guild.channels.iter().any(|c| c.kind == ChannelKind::Voice && c.e2ee), "calls are encrypted");
+    let invites = format!("/guilds/{}/invites", guild.guild.id);
+
+    let (status, _) = app.post(&invites, &alice.token, json!({ "max_uses": 0 })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let invite: Value = app.post_ok(&invites, &alice.token, json!({ "max_uses": 1, "max_age_hours": 1 })).await;
+    let path = format!("/invites/{}", invite["code"].as_str().unwrap());
+    let right = json!({ "password": invite["password"] });
+
+    let (status, json) = app.post(&path, &bob.token, json!({ "password": "wrong" })).await;
+    assert_eq!((status, &json["error"]), (StatusCode::FORBIDDEN, &json!("invalid_invite")));
+    // The password isn't stored, and the public preview doesn't give it away.
+    let (_, preview) = app.request::<()>(reqwest::Method::GET, &path, None, None).await;
+    assert!(!preview.to_string().contains(invite["password"].as_str().unwrap()));
+
+    // A member opening their own invite doesn't use it up.
+    assert_eq!(app.post(&path, &alice.token, right.clone()).await.0, StatusCode::OK);
+    assert_eq!(app.post(&path, &bob.token, right.clone()).await.0, StatusCode::OK);
+    assert_eq!(app.post(&path, &carol.token, right).await.0, StatusCode::FORBIDDEN);
+
+    // Expired, and from before passwords existed.
+    let invite: Value = app.post_ok(&invites, &alice.token, json!(null)).await;
+    let path = format!("/invites/{}", invite["code"].as_str().unwrap());
+    let right = json!({ "password": invite["password"] });
+    sqlx::query("UPDATE invites SET expires_at = now() - interval '1 second'").execute(&app.db).await.unwrap();
+    assert_eq!(app.post(&path, &carol.token, right.clone()).await.0, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE invites SET expires_at = NULL, secret_hash = NULL").execute(&app.db).await.unwrap();
+    assert_eq!(app.post(&path, &carol.token, right).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(app.request::<()>(reqwest::Method::GET, &path, None, None).await.0, StatusCode::NOT_FOUND);
+
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn guessing_is_slowed_down() {
+    let Some(app) = TestApp::spawn(RegistrationMode::Open).await else { return };
+    let alice = app.register("alice").await;
+    for _ in 0..sivryn_server::limit::MAX_FAILURES {
+        let (status, _) = app.post("/invites/nope", &alice.token, json!({ "password": "guess" })).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let (status, json) = app.post("/invites/nope", &alice.token, json!({ "password": "guess" })).await;
+    assert_eq!((status, &json["error"]), (StatusCode::TOO_MANY_REQUESTS, &json!("rate_limited")));
+    // Signing in counts the same way, even with the right password.
+    let body = json!({ "username": "alice", "password": common::PASSWORD });
+    let (status, _) = app.request(reqwest::Method::POST, "/auth/login", None, Some(&body)).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    // Being signed in already still works.
+    assert_eq!(app.get("/users/@me", &alice.token).await.0, StatusCode::OK);
+
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn gif_search_settings_need_a_sign_in() {
+    let Some(app) = TestApp::spawn(RegistrationMode::Open).await else { return };
+    let alice = app.register("alice").await;
+    assert_eq!(app.request::<()>(reqwest::Method::GET, "/gifs", None, None).await.0, StatusCode::UNAUTHORIZED);
+    let (status, json) = app.get("/gifs", &alice.token).await;
+    assert_eq!((status, json), (StatusCode::OK, json!({ "giphy_api_key": "gif-key", "rating": "pg" })));
     app.cleanup().await;
 }

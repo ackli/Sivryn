@@ -1,0 +1,15 @@
+# Local test stack: no domain, no HTTPS, only reachable from this PC.
+#   cd deploy
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+services:
+  sivryn:
+    image: sivryn-server:local
+    environment:
+      SIVRYN_LIVEKIT_URL: ws://127.0.0.1:7880
+  livekit:
+    volumes: !override
+      - ./livekit.local.yaml:/etc/livekit.yaml:ro
+    ports: !override
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881/tcp"
+      - "127.0.0.1:7882:7882/udp"

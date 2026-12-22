@@ -8,6 +8,12 @@ server under your own domain with a single `docker compose up`.
 > **Status: early development.** The server, the protocol and the media engine compile, and
 > the core paths have tests. Nothing has been battle-tested yet. See the [roadmap](#roadmap).
 
+> **This is a fork** of [RTBGG/Sivryn](https://github.com/RTBGG/Sivryn) with password-protected
+> invites, end-to-end encrypted voice channels and GIFs. What changed and why:
+> [docs/CHANGEMENTS-FORK.md](docs/CHANGEMENTS-FORK.md) (French), [CHANGELOG](CHANGELOG.md) (English).
+> Build server and client from this repository: the published ones are the original project's and
+> don't work with this fork's invites.
+
 ## Features
 
 - **Voice and video** over a LiveKit SFU. Sivryn's own audio engine brings AI noise
@@ -17,8 +23,8 @@ server under your own domain with a single `docker compose up`.
 - **Crisp Screen sharing** Native capture (Windows Graphics Capture today; ScreenCaptureKit
   and PipeWire via the same code path later), hardware encoding, and AV1 with H.264 fallback.
   Temporal SVC keeps text sharp for viewers on weak connections.
-- **End-to-end encryption.** Text channels use MLS (RFC 9420). Voice and video can be
-  E2EE per channel, with keys derived from the same MLS group and rotated on every join or leave.
+- **End-to-end encryption.** Text channels use MLS (RFC 9420). Voice and video are
+  E2EE in every channel, with keys derived from the same MLS group and rotated on every join or leave.
   Servers can let new members read earlier messages through history keys that only travel
   inside MLS.
 - **At home on Windows.** Notification area icon with status and speaking indicator, call
@@ -47,10 +53,10 @@ Requirements: a Linux server with Docker, a domain pointing to it, and ports
 `80/tcp`, `443/tcp+udp`, `7881/tcp` and `7882/udp` open.
 
 ```sh
-git clone https://github.com/RTBGG/Sivryn.git
+git clone https://github.com/ackli/Sivryn.git
 cd Sivryn/deploy
 ./setup.sh            # asks for your domain, generates .env with random secrets
-docker compose up -d
+docker compose up -d --build   # without --build you get the original project's server
 ```
 
 Open the desktop app, enter `https://your.domain` and register. The first account becomes the
@@ -97,7 +103,7 @@ right after the first start, before sharing the address.
 Use [`deploy/docker-compose.coolify.yml`](deploy/docker-compose.coolify.yml). It leaves HTTPS
 to Coolify's proxy, lets Coolify generate all secrets and needs no repository files at runtime.
 
-1. **New Resource → Public Repository** with `https://github.com/RTBGG/Sivryn`, build pack
+1. **New Resource → Public Repository** with `https://github.com/ackli/Sivryn`, build pack
    **Docker Compose**, compose file `/deploy/docker-compose.coolify.yml`.
 2. Assign two domains: `sivryn` → `https://chat.example.com` (port 8080) and
    `livekit` → `https://livekit.example.com` (port 7880). LiveKit needs its own subdomain.
